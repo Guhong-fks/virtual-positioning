@@ -52,7 +52,7 @@ jobs:
             app/build/outputs/apk/debug/LumiLoc_*.apk
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           generate_release_notes: true
