@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/tab_single"
+        android:icon="@drawable/ic_position"
+        android:title="@string/tab_single_location" />
+    <item
+        android:id="@+id/tab_route"
+        android:icon="@drawable/ic_move"
+        android:title="@string/tab_route_mode" />
+    <item
+        android:id="@+id/tab_settings"
+        android:icon="@drawable/ic_menu_settings"
+        android:title="@string/tab_settings" />
+</menu>

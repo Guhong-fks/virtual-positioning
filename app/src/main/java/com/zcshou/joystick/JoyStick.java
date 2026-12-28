@@ -24,22 +24,20 @@ import android.widget.SearchView;
 
 import androidx.preference.PreferenceManager;
 
-import com.baidu.mapapi.map.BaiduMap;
-import com.baidu.mapapi.map.MapPoi;
-import com.baidu.mapapi.map.MapStatus;
-import com.baidu.mapapi.map.MapStatusUpdateFactory;
-import com.baidu.mapapi.map.MapView;
-import com.baidu.mapapi.map.MarkerOptions;
-import com.baidu.mapapi.map.MyLocationData;
-import com.baidu.mapapi.model.LatLng;
-import com.baidu.mapapi.search.sug.SuggestionSearch;
-import com.baidu.mapapi.search.sug.SuggestionSearchOption;
 import com.zcshou.database.DataBaseHistoryLocation;
 import com.zcshou.gogogo.HistoryActivity;
 import com.zcshou.gogogo.MainActivity;
 import com.zcshou.gogogo.R;
 import com.zcshou.utils.GoUtils;
+import com.zcshou.utils.MapTileSources;
 import com.zcshou.utils.MapUtils;
+
+import org.osmdroid.events.MapEventsReceiver;
+import org.osmdroid.util.GeoPoint;
+import org.osmdroid.views.CustomZoomButtonsController;
+import org.osmdroid.views.MapView;
+import org.osmdroid.views.overlay.MapEventsOverlay;
+import org.osmdroid.views.overlay.Marker;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -86,10 +84,9 @@ public class JoyStick extends View {
     /* 地图悬浮窗相关 */
     private FrameLayout mMapLayout;
     private MapView mMapView;
-    private BaiduMap mBaiduMap;
-    private LatLng mCurMapLngLat;
-    private LatLng mMarkMapLngLat;
-    private SuggestionSearch mSuggestionSearch;
+    private Marker mJoyMarker;
+    private GeoPoint mCurMapLngLat;
+    private GeoPoint mMarkMapLngLat;
     private ListView mSearchList;
     private LinearLayout mSearchLayout;
 
@@ -151,8 +148,8 @@ public class JoyStick extends View {
     }
 
     public void setCurrentPosition(double lng, double lat, double alt) {
-        double[] lngLat = MapUtils.wgs2bd09(lng, lat);
-        mCurMapLngLat = new LatLng(lngLat[1], lngLat[0]);
+        double[] gcj = MapUtils.wgs2gcj(lng, lat);
+        mCurMapLngLat = new GeoPoint(gcj[1], gcj[0]);
         mAltitude = alt;
 
         resetBaiduMap();
@@ -224,8 +221,9 @@ public class JoyStick extends View {
             mWindowManager.removeViewImmediate(mHistoryLayout);
         }
 
-        mBaiduMap.setMyLocationEnabled(false);
-        mMapView.onDestroy();
+        if (mMapView != null) {
+            mMapView.onDetach();
+        }
     }
 
     public void setListener(JoyStickClickListener mListener) {
@@ -273,6 +271,16 @@ public class JoyStick extends View {
             mSpeed = 1.2;
         }
         mJoystickLayout = inflater.inflate(R.layout.joystick, null);
+
+        /* 应用摇杆尺寸缩放 */
+        float joyScale = 1.0f;
+        try {
+            joyScale = Float.parseFloat(sharedPreferences.getString("setting_joystick_size", "1.0"));
+        } catch (NumberFormatException ignored) {
+            joyScale = 1.0f;
+        }
+        mJoystickLayout.setScaleX(joyScale);
+        mJoystickLayout.setScaleY(joyScale);
 
         /* 整个摇杆拖动事件处理 */
         mJoystickLayout.setOnTouchListener(new JoyStickOnTouchListener());
@@ -433,108 +441,24 @@ public class JoyStick extends View {
 
     @SuppressLint({"InflateParams", "ClickableViewAccessibility"})
     private void initJoyStickMapView() {
-        mMapLayout = (FrameLayout)inflater.inflate(R.layout.joystick_map, null);
+        mMapLayout = (FrameLayout) inflater.inflate(R.layout.joystick_map, null);
         mMapLayout.setOnTouchListener(new JoyStickOnTouchListener());
 
         mSearchList = mMapLayout.findViewById(R.id.map_search_list_view);
         mSearchLayout = mMapLayout.findViewById(R.id.map_search_linear);
-        mSuggestionSearch = SuggestionSearch.newInstance();
-        mSuggestionSearch.setOnGetSuggestionResultListener(suggestionResult -> {
-            if (suggestionResult == null || suggestionResult.getAllSuggestions() == null) {
-                GoUtils.DisplayToast(mContext,getResources().getString(R.string.app_search_null));
-            } else {
-                List<Map<String, Object>> data = new ArrayList<>();
-                int retCnt = suggestionResult.getAllSuggestions().size();
-
-                for (int i = 0; i < retCnt; i++) {
-                    if (suggestionResult.getAllSuggestions().get(i).pt == null) {
-                        continue;
-                    }
-
-                    Map<String, Object> poiItem = new HashMap<>();
-                    poiItem.put(MainActivity.POI_NAME, suggestionResult.getAllSuggestions().get(i).key);
-                    poiItem.put(MainActivity.POI_ADDRESS, suggestionResult.getAllSuggestions().get(i).city + " " + suggestionResult.getAllSuggestions().get(i).district);
-                    poiItem.put(MainActivity.POI_LONGITUDE, "" + suggestionResult.getAllSuggestions().get(i).pt.longitude);
-                    poiItem.put(MainActivity.POI_LATITUDE, "" + suggestionResult.getAllSuggestions().get(i).pt.latitude);
-                    data.add(poiItem);
-                }
-
-                SimpleAdapter simAdapt = new SimpleAdapter(
-                        mContext,
-                        data,
-                        R.layout.search_poi_item,
-                        new String[] {MainActivity.POI_NAME, MainActivity.POI_ADDRESS, MainActivity.POI_LONGITUDE, MainActivity.POI_LATITUDE}, // 与下面数组元素要一一对应
-                        new int[] {R.id.poi_name, R.id.poi_address, R.id.poi_longitude, R.id.poi_latitude});
-                mSearchList.setAdapter(simAdapt);
-                mSearchLayout.setVisibility(View.VISIBLE);
-            }
-        });
-        mSearchList.setOnItemClickListener((parent, view, position, id) -> {
-            mSearchLayout.setVisibility(View.GONE);
-
-            String lng = ((TextView) view.findViewById(R.id.poi_longitude)).getText().toString();
-            String lat = ((TextView) view.findViewById(R.id.poi_latitude)).getText().toString();
-            markBaiduMap(new LatLng(Double.parseDouble(lat), Double.parseDouble(lng)));
-        });
 
         TextView tips = mMapLayout.findViewById(R.id.joystick_map_tips);
         SearchView mSearchView = mMapLayout.findViewById(R.id.joystick_map_searchView);
-        mSearchView.setOnSearchClickListener(v -> {
-            tips.setVisibility(GONE);
-
-            // 特殊处理：这里让搜索框获取焦点，以显示输入法
-            mWindowParamCurrent.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
-            mWindowManager.updateViewLayout(mMapLayout, mWindowParamCurrent);
-        });
-        mSearchView.setOnCloseListener(() -> {
-            tips.setVisibility(VISIBLE);
-            mSearchLayout.setVisibility(GONE);
-
-            // 关闭时清除焦点
-            mWindowParamCurrent.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
-            mWindowManager.updateViewLayout(mMapLayout, mWindowParamCurrent);
-
-            return false;       /* 这里必须返回false，否则需要自行处理搜索框的折叠 */
-        });
-        mSearchView.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
-            @Override
-            public boolean onQueryTextSubmit(String query) {
-                return false;
-            }
-
-            @Override
-            public boolean onQueryTextChange(String newText) {
-                if (newText != null && newText.length() > 0) {
-                    try {
-                        mSuggestionSearch.requestSuggestion((new SuggestionSearchOption())
-                                .keyword(newText)
-                                .city(MainActivity.mCurrentCity)
-                        );
-                    } catch (Exception e) {
-                        GoUtils.DisplayToast(mContext,getResources().getString(R.string.app_error_search));
-                        e.printStackTrace();
-                    }
-                } else {
-                    mSearchLayout.setVisibility(GONE);
-                }
-
-                return true;
-            }
-        });
+        mSearchView.setVisibility(GONE);
 
         ImageButton btnGo = mMapLayout.findViewById(R.id.btnGo);
         btnGo.setOnClickListener(v -> {
-            // 关闭时清除焦点
             mWindowParamCurrent.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
             mWindowManager.updateViewLayout(mMapLayout, mWindowParamCurrent);
 
             tips.setVisibility(VISIBLE);
-            mSearchView.clearFocus();
-            mSearchView.onActionViewCollapsed();
 
             if (mMarkMapLngLat == null) {
                 GoUtils.DisplayToast(mContext, getResources().getString(R.string.app_error_location));
@@ -543,8 +467,8 @@ public class JoyStick extends View {
                     mCurMapLngLat = mMarkMapLngLat;
                     mMarkMapLngLat = null;
 
-                    double[] lngLat = MapUtils.bd2wgs(mCurMapLngLat.longitude, mCurMapLngLat.latitude);
-                    mListener.onPositionInfo(lngLat[0], lngLat[1], mAltitude);
+                    double[] wgs = MapUtils.gcj02towgs84(mCurMapLngLat.getLongitude(), mCurMapLngLat.getLatitude());
+                    mListener.onPositionInfo(wgs[0], wgs[1], mAltitude);
 
                     resetBaiduMap();
 
@@ -556,15 +480,12 @@ public class JoyStick extends View {
 
         ImageButton btnClose = mMapLayout.findViewById(R.id.map_close);
         btnClose.setOnClickListener(v -> {
-            // 关闭时清除焦点
             mWindowParamCurrent.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
 
             tips.setVisibility(VISIBLE);
             mSearchLayout.setVisibility(GONE);
-            mSearchView.clearFocus();
-            mSearchView.onActionViewCollapsed();
 
             mCurWin = WINDOW_TYPE_JOYSTICK;
             show();
@@ -579,78 +500,51 @@ public class JoyStick extends View {
 
     private void initBaiduMap() {
         mMapView = mMapLayout.findViewById(R.id.map_joystick);
-        mMapView.showZoomControls(false);
-        mBaiduMap = mMapView.getMap();
-        mBaiduMap.setMapType(BaiduMap.MAP_TYPE_NORMAL);
-        mBaiduMap.setMyLocationEnabled(true);
+        mMapView.setTileSource(MapTileSources.GAODE_NORMAL);
+        mMapView.setMultiTouchControls(true);
+        mMapView.getZoomController().setVisibility(CustomZoomButtonsController.Visibility.NEVER);
+        mMapView.getController().setZoom(16.0);
 
-        mBaiduMap.setOnMapTouchListener(event -> {
-
-        });
-
-        mBaiduMap.setOnMapClickListener(new BaiduMap.OnMapClickListener() {
-            /**
-             * 单击地图
-             */
+        MapEventsOverlay eventsOverlay = new MapEventsOverlay(new MapEventsReceiver() {
             @Override
-            public void onMapClick(LatLng point) {
-                markBaiduMap(point);
+            public boolean singleTapConfirmedHelper(GeoPoint p) {
+                markBaiduMap(p);
+                return true;
             }
 
-            /**
-             * 单击地图中的POI点
-             */
             @Override
-            public void onMapPoiClick(MapPoi poi) {
-                markBaiduMap(poi.getPosition());
+            public boolean longPressHelper(GeoPoint p) {
+                markBaiduMap(p);
+                return true;
             }
         });
-
-        mBaiduMap.setOnMapLongClickListener(new BaiduMap.OnMapLongClickListener() {
-            /**
-             * 长按地图
-             */
-            @Override
-            public void onMapLongClick(LatLng point) {
-                markBaiduMap(point);
-            }
-        });
-
-        mBaiduMap.setOnMapDoubleClickListener(new BaiduMap.OnMapDoubleClickListener() {
-            /**
-             * 双击地图
-             */
-            @Override
-            public void onMapDoubleClick(LatLng point) {
-                markBaiduMap(point);
-            }
-        });
+        mMapView.getOverlays().add(0, eventsOverlay);
     }
 
     private void resetBaiduMap() {
-        mBaiduMap.clear();
-
-        MyLocationData locData = new MyLocationData.Builder()
-                .latitude(mCurMapLngLat.latitude)
-                .longitude(mCurMapLngLat.longitude)
-                .build();
-        mBaiduMap.setMyLocationData(locData);
-
-        MapStatus.Builder builder = new MapStatus.Builder();
-        builder.target(mCurMapLngLat).zoom(18.0f);
-        mBaiduMap.animateMapStatus(MapStatusUpdateFactory.newMapStatus(builder.build()));
+        if (mMapView == null || mCurMapLngLat == null) return;
+        if (mJoyMarker == null) {
+            mJoyMarker = new Marker(mMapView);
+            mJoyMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+            mMapView.getOverlays().add(mJoyMarker);
+        }
+        mJoyMarker.setPosition(mCurMapLngLat);
+        mMapView.getController().setZoom(16.0);
+        mMapView.getController().animateTo(mCurMapLngLat);
+        mMapView.invalidate();
     }
 
-    private void markBaiduMap(LatLng latLng) {
-        mMarkMapLngLat = latLng;
-
-        MarkerOptions ooA = new MarkerOptions().position(latLng).icon(MainActivity.mMapIndicator);
-        mBaiduMap.clear();
-        mBaiduMap.addOverlay(ooA);
-
-        MapStatus.Builder builder = new MapStatus.Builder();
-        builder.target(latLng).zoom(18.0f);
-        mBaiduMap.animateMapStatus(MapStatusUpdateFactory.newMapStatus(builder.build()));
+    private void markBaiduMap(GeoPoint pt) {
+        if (mMapView == null || pt == null) return;
+        mMarkMapLngLat = pt;
+        if (mJoyMarker == null) {
+            mJoyMarker = new Marker(mMapView);
+            mJoyMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+            mMapView.getOverlays().add(mJoyMarker);
+        }
+        mJoyMarker.setPosition(pt);
+        mMapView.getController().animateTo(pt);
+        mMapView.invalidate();
     }
 
 
@@ -732,12 +626,8 @@ public class JoyStick extends View {
             mListener.onPositionInfo(Double.parseDouble(wgs84Longitude), Double.parseDouble(wgs84Latitude), mAltitude);
 
             // 注意这里在选择位置之后需要刷新地图
-            String bdLatLng = (String) ((TextView) view.findViewById(R.id.BDLatLngText)).getText();
-            bdLatLng = bdLatLng.substring(bdLatLng.indexOf('[') + 1, bdLatLng.indexOf(']'));
-            String[] bdLatLngStr = bdLatLng.split(" ");
-            String bdLongitude = bdLatLngStr[0].substring(bdLatLngStr[0].indexOf(':') + 1);
-            String bdLatitude = bdLatLngStr[1].substring(bdLatLngStr[1].indexOf(':') + 1);
-            mCurMapLngLat = new LatLng(Double.parseDouble(bdLatitude), Double.parseDouble(bdLongitude));
+            double[] gcj = MapUtils.wgs2gcj(Double.parseDouble(wgs84Longitude), Double.parseDouble(wgs84Latitude));
+            mCurMapLngLat = new GeoPoint(gcj[1], gcj[0]);
 
             GoUtils.DisplayToast(mContext, getResources().getString(R.string.app_location_ok));
         });
