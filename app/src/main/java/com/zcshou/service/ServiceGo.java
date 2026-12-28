@@ -103,6 +103,12 @@ public class ServiceGo extends Service {
             };
 
     private final ServiceGoBinder mBinder = new ServiceGoBinder();
+    private volatile LocationUpdateListener mLocationListener;
+
+    public interface LocationUpdateListener {
+        void onLocationUpdated(double wgsLat, double wgsLng, double alt, float bearing,
+                               double speedMps, double routeProgress, boolean routePlaying);
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -361,6 +367,39 @@ public class ServiceGo extends Service {
         }
     }
 
+    private double computeRouteProgress() {
+        synchronized (mRouteLock) {
+            if (mRoutePoints.size() < 2) return 0.0;
+            double total = 0.0;
+            double covered = 0.0;
+            for (int i = 0; i < mRoutePoints.size() - 1; i++) {
+                RoutePoint a = mRoutePoints.get(i);
+                RoutePoint b = mRoutePoints.get(i + 1);
+                double segLen = RouteUtils.haversineDistance(a.lat, a.lng, b.lat, b.lng);
+                total += segLen;
+                if (i < mRouteSegIndex) {
+                    covered += segLen;
+                } else if (i == mRouteSegIndex) {
+                    covered += Math.min(segLen, mRouteSegDist);
+                }
+            }
+            if (mRouteSegIndex >= mRoutePoints.size() - 1) return 1.0;
+            return total > 0.0 ? Math.min(1.0, covered / total) : 0.0;
+        }
+    }
+
+    private void notifyLocationListener(double lat, double lng, double alt) {
+        LocationUpdateListener listener = mLocationListener;
+        if (listener != null) {
+            double progress = computeRouteProgress();
+            boolean playing;
+            synchronized (mRouteLock) {
+                playing = mRoutePlaying;
+            }
+            listener.onLocationUpdated(lat, lng, alt, mCurBea, mSpeed, progress, playing);
+        }
+    }
+
     private double[] getEffectiveCoords() {
         double lat = mCurLat;
         double lng = mCurLng;
@@ -431,6 +470,7 @@ public class ServiceGo extends Service {
                             pushProviderLocation(LocationManager.FUSED_PROVIDER, eff[0], eff[1], eff[2],
                                     getEffectiveAccuracy(mAccuracy));
                         }
+                        notifyLocationListener(eff[0], eff[1], eff[2]);
                         sendEmptyMessage(HANDLER_MSG_ID);
                     }
                 } catch (InterruptedException e) {
@@ -541,6 +581,17 @@ public class ServiceGo extends Service {
     }
 
     public class ServiceGoBinder extends Binder {
+        public void setLocationUpdateListener(LocationUpdateListener listener) {
+            mLocationListener = listener;
+            if (listener != null) {
+                notifyLocationListener(mCurLat, mCurLng, mCurAlt);
+            }
+        }
+
+        public double[] getCurrentLocation() {
+            return new double[]{mCurLat, mCurLng, mCurAlt, mCurBea, mSpeed};
+        }
+
         public void setPosition(double lng, double lat, double alt) {
             loadPreferences();
             synchronized (mRouteLock) {

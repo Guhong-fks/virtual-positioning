@@ -22,6 +22,7 @@ import android.widget.SimpleAdapter;
 import android.widget.TextView;
 import android.widget.SearchView;
 
+import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import com.zcshou.database.DataBaseHistoryLocation;
@@ -525,7 +526,9 @@ public class JoyStick extends View {
         if (mMapView == null || mCurMapLngLat == null) return;
         if (mJoyMarker == null) {
             mJoyMarker = new Marker(mMapView);
+            mJoyMarker.setIcon(ContextCompat.getDrawable(mContext, R.drawable.ic_map_pin));
             mJoyMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+            mJoyMarker.setInfoWindow(null);
             mMapView.getOverlays().add(mJoyMarker);
         }
         mJoyMarker.setPosition(mCurMapLngLat);
@@ -539,7 +542,9 @@ public class JoyStick extends View {
         mMarkMapLngLat = pt;
         if (mJoyMarker == null) {
             mJoyMarker = new Marker(mMapView);
+            mJoyMarker.setIcon(ContextCompat.getDrawable(mContext, R.drawable.ic_map_pin));
             mJoyMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+            mJoyMarker.setInfoWindow(null);
             mMapView.getOverlays().add(mJoyMarker);
         }
         mJoyMarker.setPosition(pt);

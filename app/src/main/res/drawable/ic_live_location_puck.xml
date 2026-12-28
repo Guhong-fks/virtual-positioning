@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="44dp"
+    android:height="44dp"
+    android:viewportWidth="44"
+    android:viewportHeight="44">
+    <!-- Translucent radar halo -->
+    <path
+        android:fillColor="#3310B981"
+        android:pathData="M22,22 m-20,0 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0" />
+    <!-- Heading direction cone pointing North (rotated dynamically by bearing) -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M22,3 L28,13 L16,13 Z" />
+    <!-- White crisp border circle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M22,22 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" />
+    <!-- Vibrant emerald core dot -->
+    <path
+        android:fillColor="#059669"
+        android:pathData="M22,22 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+</vector>

@@ -19,9 +19,14 @@ import java.util.Objects;
 
 public class FragmentSettings extends PreferenceFragmentCompat {
 
-    private void setupDecimalEditTextPreference(EditTextPreference preference) {
+    private void setupDecimalPref(String key, String unitSuffix) {
+        EditTextPreference preference = findPreference(key);
         if (preference != null) {
-            preference.setSummaryProvider((Preference.SummaryProvider<EditTextPreference>) EditTextPreference::getText);
+            preference.setSummaryProvider((Preference.SummaryProvider<EditTextPreference>) pref -> {
+                String text = pref.getText();
+                if (text == null || text.trim().isEmpty()) return "--";
+                return text.trim() + (unitSuffix != null ? " " + unitSuffix : "");
+            });
             preference.setOnBindEditTextListener(editText -> {
                 editText.setInputType(InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_CLASS_NUMBER);
                 editText.setSelection(editText.length());
@@ -59,27 +64,25 @@ public class FragmentSettings extends PreferenceFragmentCompat {
             pfJoystickSize.setOnPreferenceChangeListener((preference, newValue) -> !newValue.toString().trim().isEmpty());
         }
 
-        String[] decimalKeys = new String[]{
-                "setting_walk",
-                "setting_run",
-                "setting_bike",
-                "setting_altitude",
-                "setting_update_interval",
-                "setting_accuracy",
-                "setting_vertical_accuracy",
-                "setting_speed_accuracy",
-                "setting_bearing_accuracy",
-                "setting_satellites",
-                "setting_bearing",
-                "setting_lat_max_offset",
-                "setting_lon_max_offset",
-                "setting_alt_random_offset",
-                "setting_speed_jitter",
-                "setting_history_expiration"
-        };
-        for (String key : decimalKeys) {
-            setupDecimalEditTextPreference(findPreference(key));
-        }
+        setupDecimalPref("setting_accuracy", "米");
+        setupDecimalPref("setting_altitude", "米");
+        setupDecimalPref("setting_bearing", "°");
+        setupDecimalPref("setting_update_interval", "毫秒");
+
+        setupDecimalPref("setting_walk", "米/秒");
+        setupDecimalPref("setting_run", "米/秒");
+        setupDecimalPref("setting_bike", "米/秒");
+
+        setupDecimalPref("setting_lat_max_offset", "米");
+        setupDecimalPref("setting_lon_max_offset", "米");
+        setupDecimalPref("setting_alt_random_offset", "米");
+        setupDecimalPref("setting_speed_jitter", "%");
+
+        setupDecimalPref("setting_satellites", "颗");
+        setupDecimalPref("setting_vertical_accuracy", "米");
+        setupDecimalPref("setting_speed_accuracy", "米/秒");
+        setupDecimalPref("setting_bearing_accuracy", "°");
+        setupDecimalPref("setting_history_expiration", "天");
 
         SwitchPreferenceCompat pNightMode = findPreference("setting_night_mode");
         if (pNightMode != null) {
