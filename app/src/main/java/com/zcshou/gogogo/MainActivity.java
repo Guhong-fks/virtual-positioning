@@ -11,7 +11,6 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Color;
 import android.location.Location;
 import android.location.LocationManager;
@@ -22,19 +21,16 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.ImageButton;
-import android.widget.ListView;
-import android.widget.ProgressBar;
 import android.widget.RadioButton;
-import android.widget.SimpleAdapter;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -43,57 +39,42 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.GravityCompat;
-import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.preference.PreferenceManager;
+import androidx.recyclerview.widget.DividerItemDecoration;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.elvishew.xlog.XLog;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.navigation.NavigationView;
 import com.google.android.material.snackbar.Snackbar;
 import com.zcshou.database.DataBaseHistoryLocation;
 import com.zcshou.database.DataBaseHistorySearch;
 import com.zcshou.database.DataBaseRoute;
 import com.zcshou.database.RoutePoint;
+import com.zcshou.gogogo.databinding.ActivityMainBinding;
+import com.zcshou.gogogo.databinding.MainContentBinding;
+import com.zcshou.gogogo.databinding.MainMapBinding;
+import com.zcshou.map.MapOverlayManager;
+import com.zcshou.network.LocationSearchService;
+import com.zcshou.network.RoutePlanService;
 import com.zcshou.service.ServiceGo;
+import com.zcshou.utils.AppExecutors;
 import com.zcshou.utils.GoUtils;
-import com.zcshou.utils.MapMarkerFactory;
 import com.zcshou.utils.MapTileSources;
 import com.zcshou.utils.MapUtils;
 import com.zcshou.utils.RouteUtils;
 import com.zcshou.utils.ShareUtils;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-import org.osmdroid.api.IMapController;
 import org.osmdroid.events.MapEventsReceiver;
 import org.osmdroid.util.GeoPoint;
 import org.osmdroid.views.CustomZoomButtonsController;
-import org.osmdroid.views.MapView;
 import org.osmdroid.views.overlay.MapEventsOverlay;
-import org.osmdroid.views.overlay.Marker;
-import org.osmdroid.views.overlay.Polyline;
 
 import java.io.File;
-import java.io.IOException;
-import java.net.URLEncoder;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-
-import okhttp3.Call;
-import okhttp3.Callback;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
 
 public class MainActivity extends BaseActivity {
-    public static final String POI_NAME = "KEY_NAME";
-    public static final String POI_ADDRESS = "KEY_ADDRESS";
-    public static final String POI_LONGITUDE = "KEY_LONGITUDE";
-    public static final String POI_LATITUDE = "KEY_LATITUDE";
     public static final String LAT_MSG_ID = "LAT_VALUE";
     public static final String LNG_MSG_ID = "LNG_VALUE";
     public static final String ALT_MSG_ID = "ALT_VALUE";
@@ -102,103 +83,69 @@ public class MainActivity extends BaseActivity {
     private static final int PAGE_ROUTE = 1;
     private static final int PAGE_SETTINGS = 2;
 
-    private static MainActivity sInstance;
+    private ActivityMainBinding mBinding;
+    private MainContentBinding mContentBinding;
+    private MainMapBinding mMapBinding;
 
     private SharedPreferences sharedPreferences;
-    private OkHttpClient mOkHttpClient;
-    private DrawerLayout mDrawerLayout;
+    private MapOverlayManager mOverlayManager;
+    private LocationSearchService mSearchService;
+    private RoutePlanService mRoutePlanService;
+    private SearchResultAdapter mSearchAdapter;
 
-    // 3-Page Navigation UI
     private int mCurrentPage = PAGE_SINGLE;
-    private FrameLayout mMapWorkspaceContainer;
-    private View mSettingsPageContainer;
-    private View mSinglePointCard;
-    private View mRouteControlCard;
-    private BottomNavigationView mBottomNav;
-
-    // Floating Search Bar & Map Layer
-    private EditText mEtMapSearch;
-    private TextView mTvTopStatusPill;
-    private View mSearchCard;
-    private ListView mSearchList;
-    private boolean mIsSatelliteMap = false;
-
-    // Single-point UI controls
-    private TextView mTvSingleStatus;
-    private TextView mTvSinglePlace;
-    private TextView mTvSingleCoords;
-    private MaterialButton mBtnSingleStart;
-    private MaterialButton mBtnSingleStop;
-
-    // osmdroid MapView & Overlays
-    private MapView mMapView;
-    private IMapController mMapController;
-    private Marker mSelectedMarker;
-    private Marker mLivePositionMarker;
-    private final List<Marker> mRouteMarkers = new ArrayList<>();
-    private Polyline mRoutePolyline;
-
-    // Selected single-point coordinates (WGS84)
     private double mSelectedWgsLat = Double.NaN;
     private double mSelectedWgsLng = Double.NaN;
     private String mSelectedName = "";
 
-    // Live simulated coordinates (WGS84)
     private double mLiveWgsLat = Double.NaN;
     private double mLiveWgsLng = Double.NaN;
     private boolean mFollowCamera = true;
 
-    // Mock location service
     private boolean isMockServStart = false;
+    private boolean mServiceBound = false;
     private ServiceGo.ServiceGoBinder mServiceBinder;
     private ServiceConnection mConnection;
 
-    // Databases
-    private SQLiteDatabase mLocationHistoryDB;
-    private SQLiteDatabase mSearchHistoryDB;
+    private DataBaseHistoryLocation mLocDbHelper;
+    private DataBaseHistorySearch mSearchDbHelper;
     private DataBaseRoute mRouteDb;
 
-    // Route editing & playback UI
     private boolean mPendingStartRoute = false;
     private final List<RoutePoint> mCurrentRoutePoints = new ArrayList<>();
-    private TextView mTvRouteNodes;
-    private TextView mTvRouteDist;
-    private TextView mTvRouteEta;
-    private TextView mTvRouteTelemetry;
-    private TextView mTvFollowCamera;
-    private ProgressBar mProgressRoute;
-    private MaterialButton mBtnRoutePlay;
-    private MaterialButton mBtnRouteStop;
-    private TextView mBtnSpeedWalk;
-    private TextView mBtnSpeedRun;
-    private TextView mBtnSpeedBike;
     private String mActiveSpeedKey = "setting_walk";
 
     private final ServiceGo.LocationUpdateListener mLiveLocationListener =
             (wgsLat, wgsLng, alt, bearing, speedMps, routeProgress, routePlaying) -> runOnUiThread(() -> {
                 mLiveWgsLat = wgsLat;
                 mLiveWgsLng = wgsLng;
-                updateLivePositionMarker(wgsLat, wgsLng, bearing);
+                mOverlayManager.updateLivePositionMarker(wgsLat, wgsLng, bearing);
 
                 if (mCurrentPage == PAGE_ROUTE) {
                     int pct = (int) Math.round(routeProgress * 100.0);
-                    if (mProgressRoute != null) {
-                        mProgressRoute.setProgress((int) Math.round(routeProgress * 1000.0));
+                    mMapBinding.progressRoute.setProgress((int) Math.round(routeProgress * 1000.0));
+                    mMapBinding.tvRouteLiveTelemetry.setText(String.format(Locale.US,
+                            "%s %d%% · %.1fm/s · %.5f, %.5f",
+                            routePlaying ? "移动中" : "已定位", pct, speedMps, wgsLat, wgsLng));
+                    mMapBinding.btnRoutePlay.setText(routePlaying ? "暂停移动" : "开始移动");
+                    mMapBinding.btnRouteStop.setVisibility(isMockServStart ? View.VISIBLE : View.GONE);
+                    if (routePlaying && mFollowCamera) {
+                        mOverlayManager.animateToWgs(wgsLat, wgsLng);
                     }
-                    if (mTvRouteTelemetry != null) {
-                        mTvRouteTelemetry.setText(String.format(Locale.US,
-                                "%s %d%% · %.1fm/s · %.5f, %.5f",
-                                routePlaying ? "移动中" : "已定位", pct, speedMps, wgsLat, wgsLng));
-                    }
-                    if (mBtnRoutePlay != null) {
-                        mBtnRoutePlay.setText(routePlaying ? "暂停移动" : "开始移动");
-                    }
-                    if (mBtnRouteStop != null) {
-                        mBtnRouteStop.setVisibility(isMockServStart ? View.VISIBLE : View.GONE);
-                    }
-                    if (routePlaying && mFollowCamera && mMapController != null) {
-                        double[] gcj = MapUtils.wgs2gcj(wgsLng, wgsLat);
-                        mMapController.animateTo(new GeoPoint(gcj[1], gcj[0]));
+                }
+            });
+
+    private final ActivityResultLauncher<Intent> mHistoryActivityLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() == RESULT_OK && result.getData() != null) {
+                    double lat = result.getData().getDoubleExtra(HistoryActivity.EXTRA_WGS_LAT, Double.NaN);
+                    double lng = result.getData().getDoubleExtra(HistoryActivity.EXTRA_WGS_LNG, Double.NaN);
+                    String name = result.getData().getStringExtra(HistoryActivity.EXTRA_NAME);
+                    if (!Double.isNaN(lat) && !Double.isNaN(lng)) {
+                        mContentBinding.bottomNavigation.setSelectedItemId(R.id.tab_single);
+                        switchToPage(PAGE_SINGLE);
+                        selectWgsPoint(lat, lng, name != null ? name : "", false);
+                        mOverlayManager.centerOnWgs(lat, lng, 16.0);
                     }
                 }
             });
@@ -212,11 +159,10 @@ public class MainActivity extends BaseActivity {
                     if (!pts.isEmpty()) {
                         mCurrentRoutePoints.clear();
                         mCurrentRoutePoints.addAll(pts);
+                        mContentBinding.bottomNavigation.setSelectedItemId(R.id.tab_route);
                         switchToPage(PAGE_ROUTE);
-                        if (mBottomNav != null) mBottomNav.setSelectedItemId(R.id.tab_route);
                         renderRouteOnMap();
-                        RoutePoint first = pts.get(0);
-                        centerMapOnWgs(first.lat, first.lng, 16.0);
+                        mOverlayManager.centerOnWgs(pts.get(0).lat, pts.get(0).lng, 16.0);
                         GoUtils.DisplayToast(this, "已加载路线: " + (name != null ? name : ""));
                     }
                 }
@@ -225,14 +171,19 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        sInstance = this;
-        setContentView(R.layout.activity_main);
+        mBinding = ActivityMainBinding.inflate(getLayoutInflater());
+        mContentBinding = mBinding.mainContent;
+        mMapBinding = mContentBinding.mainMap;
+        setContentView(mBinding.getRoot());
 
-        mDrawerLayout = findViewById(R.id.drawer_layout);
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-        mOkHttpClient = new OkHttpClient();
+        mSearchService = new LocationSearchService();
+        mRoutePlanService = new RoutePlanService();
+        mLocDbHelper = new DataBaseHistoryLocation(getApplicationContext());
+        mSearchDbHelper = new DataBaseHistorySearch(getApplicationContext());
+        mRouteDb = new DataBaseRoute(getApplicationContext());
 
-        XLog.i("MainActivity: onCreate (Pro 3-Page HUD + Live Moving Puck)");
+        XLog.i("MainActivity: onCreate (LumiLoc ViewBinding + Dual-Track AMap/OSM)");
 
         if (savedInstanceState == null) {
             getSupportFragmentManager()
@@ -241,40 +192,42 @@ public class MainActivity extends BaseActivity {
                     .commit();
         }
 
-        initNavigationView();
-        initBottomNavigation();
-        initFloatingSearchBar();
+        initDrawerAndBottomNav();
+        initSearchBar();
         initMap();
-        initMapButtons();
         initSinglePointControls();
         initRouteControls();
-        initStoreHistory();
-
-        mConnection = new ServiceConnection() {
-            @Override
-            public void onServiceConnected(ComponentName name, IBinder service) {
-                mServiceBinder = (ServiceGo.ServiceGoBinder) service;
-                mServiceBinder.setLocationUpdateListener(mLiveLocationListener);
-                if (mPendingStartRoute) {
-                    mPendingStartRoute = false;
-                    startCurrentRoutePlayback();
-                }
-            }
-
-            @Override
-            public void onServiceDisconnected(ComponentName name) {
-                mServiceBinder = null;
-            }
-        };
+        initServiceConnection();
 
         switchToPage(PAGE_SINGLE);
         moveToLastKnownLocation();
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (ServiceGo.isRunning()) {
+            isMockServStart = true;
+            if (!mServiceBound) {
+                bindService(new Intent(this, ServiceGo.class), mConnection, 0);
+            }
+        } else {
+            isMockServStart = false;
+            mLiveWgsLat = Double.NaN;
+            mLiveWgsLng = Double.NaN;
+            mOverlayManager.removeLivePositionMarker();
+        }
+        updateStatusIndicators();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
-        if (mMapView != null) mMapView.onResume();
+        mMapBinding.bdMapView.onResume();
+        isMockServStart = ServiceGo.isRunning();
+        if (!isMockServStart) {
+            mOverlayManager.removeLivePositionMarker();
+        }
         updateSpeedButtonLabels();
         updateStatusIndicators();
     }
@@ -282,65 +235,83 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (mMapView != null) mMapView.onPause();
+        mMapBinding.bdMapView.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        sInstance = null;
+        mSearchService.cancelAll();
         if (mServiceBinder != null) {
             mServiceBinder.setLocationUpdateListener(null);
         }
-        if (isMockServStart) {
+        if (mServiceBound) {
             try {
                 unbindService(mConnection);
             } catch (Exception ignored) {}
-            stopService(new Intent(MainActivity.this, ServiceGo.class));
+            mServiceBound = false;
         }
-        if (mLocationHistoryDB != null) mLocationHistoryDB.close();
-        if (mSearchHistoryDB != null) mSearchHistoryDB.close();
+        if (mLocDbHelper != null) mLocDbHelper.close();
+        if (mSearchDbHelper != null) mSearchDbHelper.close();
         if (mRouteDb != null) mRouteDb.close();
         super.onDestroy();
     }
 
-    private void initFloatingSearchBar() {
-        mEtMapSearch = findViewById(R.id.et_map_search);
-        mTvTopStatusPill = findViewById(R.id.tv_top_status_pill);
-        mSearchCard = findViewById(R.id.search_linear);
-        mSearchList = findViewById(R.id.search_list_view);
-
-        findViewById(R.id.btn_open_drawer).setOnClickListener(
-                v -> mDrawerLayout.openDrawer(GravityCompat.START));
-
-        mEtMapSearch.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                String q = mEtMapSearch.getText().toString().trim();
-                if (!q.isEmpty()) {
-                    hideKeyboard(mEtMapSearch);
-                    saveSearchHistory(q);
-                    performNominatimSearch(q);
+    private void initServiceConnection() {
+        mConnection = new ServiceConnection() {
+            @Override
+            public void onServiceConnected(ComponentName name, IBinder service) {
+                mServiceBinder = (ServiceGo.ServiceGoBinder) service;
+                mServiceBound = true;
+                isMockServStart = ServiceGo.isRunning();
+                mServiceBinder.setLocationUpdateListener(mLiveLocationListener);
+                if (mPendingStartRoute) {
+                    mPendingStartRoute = false;
+                    startCurrentRoutePlayback();
+                } else {
+                    double[] cur = mServiceBinder.getCurrentLocation();
+                    mLiveWgsLat = cur[0];
+                    mLiveWgsLng = cur[1];
+                    mOverlayManager.updateLivePositionMarker(cur[0], cur[1], (float) cur[3]);
                 }
-                return true;
+                updateStatusIndicators();
             }
-            return false;
+
+            @Override
+            public void onServiceDisconnected(ComponentName name) {
+                mServiceBinder = null;
+                mServiceBound = false;
+                isMockServStart = ServiceGo.isRunning();
+                updateStatusIndicators();
+            }
+        };
+    }
+
+    private void initDrawerAndBottomNav() {
+        mBinding.navView.setNavigationItemSelectedListener(item -> {
+            int id = item.getItemId();
+            if (id == R.id.nav_history) {
+                mHistoryActivityLauncher.launch(new Intent(this, HistoryActivity.class));
+            } else if (id == R.id.nav_routes) {
+                mRouteActivityLauncher.launch(new Intent(this, RouteActivity.class));
+            } else if (id == R.id.nav_settings) {
+                mContentBinding.bottomNavigation.setSelectedItemId(R.id.tab_settings);
+            } else if (id == R.id.nav_dev) {
+                openDeveloperOptions();
+            } else if (id == R.id.nav_feedback) {
+                File file = new File(getExternalFilesDir("Logs"), GoApplication.LOG_FILE_NAME);
+                ShareUtils.shareFile(this, file, String.valueOf(item.getTitle()));
+            } else if (id == R.id.nav_contact) {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Guhong-fks/virtual-positioning")));
+            }
+            mBinding.drawerLayout.closeDrawer(GravityCompat.START);
+            return true;
         });
-    }
 
-    private void hideKeyboard(View v) {
-        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
-        }
-    }
+        View header = mBinding.navView.getHeaderView(0);
+        TextView appVersion = header.findViewById(R.id.app_version);
+        if (appVersion != null) appVersion.setText(GoUtils.getVersionName(this));
 
-    private void initBottomNavigation() {
-        mMapWorkspaceContainer = findViewById(R.id.map_workspace_container);
-        mSettingsPageContainer = findViewById(R.id.settings_page_container);
-        mSinglePointCard = findViewById(R.id.single_point_card);
-        mRouteControlCard = findViewById(R.id.route_control_panel);
-        mBottomNav = findViewById(R.id.bottom_navigation);
-
-        mBottomNav.setOnItemSelectedListener(item -> {
+        mContentBinding.bottomNavigation.setOnItemSelectedListener(item -> {
             int id = item.getItemId();
             if (id == R.id.tab_single) {
                 switchToPage(PAGE_SINGLE);
@@ -356,139 +327,152 @@ public class MainActivity extends BaseActivity {
         });
     }
 
+    private void openDeveloperOptions() {
+        if (!GoUtils.isDeveloperOptionsEnabled(this)) {
+            GoUtils.DisplayToast(this, getString(R.string.app_error_dev));
+            return;
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+        } catch (Exception e) {
+            GoUtils.DisplayToast(this, getString(R.string.app_error_dev));
+        }
+    }
+
     private void switchToPage(int page) {
         mCurrentPage = page;
-        if (mSearchCard != null) mSearchCard.setVisibility(View.GONE);
+        mContentBinding.searchLinear.setVisibility(View.GONE);
         if (page == PAGE_SINGLE) {
-            mMapWorkspaceContainer.setVisibility(View.VISIBLE);
-            mSettingsPageContainer.setVisibility(View.GONE);
-            mSinglePointCard.setVisibility(View.VISIBLE);
-            mRouteControlCard.setVisibility(View.GONE);
-            clearRouteOverlays();
-            restoreSingleMarker();
-            ensureLiveMarkerOnTop();
+            mContentBinding.mapWorkspaceContainer.setVisibility(View.VISIBLE);
+            mContentBinding.settingsPageContainer.setVisibility(View.GONE);
+            mMapBinding.singlePointCard.setVisibility(View.VISIBLE);
+            mMapBinding.routeControlPanel.setVisibility(View.GONE);
+            mOverlayManager.clearRouteOverlays();
+            mOverlayManager.showSingleMarker(mSelectedWgsLat, mSelectedWgsLng);
+            mOverlayManager.bringLiveMarkerToTop();
         } else if (page == PAGE_ROUTE) {
-            mMapWorkspaceContainer.setVisibility(View.VISIBLE);
-            mSettingsPageContainer.setVisibility(View.GONE);
-            mSinglePointCard.setVisibility(View.GONE);
-            mRouteControlCard.setVisibility(View.VISIBLE);
-            hideSingleMarker();
+            mContentBinding.mapWorkspaceContainer.setVisibility(View.VISIBLE);
+            mContentBinding.settingsPageContainer.setVisibility(View.GONE);
+            mMapBinding.singlePointCard.setVisibility(View.GONE);
+            mMapBinding.routeControlPanel.setVisibility(View.VISIBLE);
+            mOverlayManager.hideSingleMarker();
             updateSpeedButtonLabels();
             renderRouteOnMap();
-            ensureLiveMarkerOnTop();
         } else {
-            mMapWorkspaceContainer.setVisibility(View.GONE);
-            mSettingsPageContainer.setVisibility(View.VISIBLE);
+            mContentBinding.mapWorkspaceContainer.setVisibility(View.GONE);
+            mContentBinding.settingsPageContainer.setVisibility(View.VISIBLE);
         }
         updateStatusIndicators();
     }
 
-    private void initNavigationView() {
-        NavigationView navView = findViewById(R.id.nav_view);
-        navView.setNavigationItemSelectedListener(item -> {
-            int id = item.getItemId();
-            if (id == R.id.nav_history) {
-                startActivity(new Intent(MainActivity.this, HistoryActivity.class));
-            } else if (id == R.id.nav_routes) {
-                mRouteActivityLauncher.launch(new Intent(MainActivity.this, RouteActivity.class));
-            } else if (id == R.id.nav_settings) {
-                if (mBottomNav != null) mBottomNav.setSelectedItemId(R.id.tab_settings);
-            } else if (id == R.id.nav_dev) {
-                if (!GoUtils.isDeveloperOptionsEnabled(this)) {
-                    GoUtils.DisplayToast(this, getString(R.string.app_error_dev));
-                } else {
-                    try {
-                        startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
-                    } catch (Exception e) {
-                        GoUtils.DisplayToast(this, getString(R.string.app_error_dev));
-                    }
-                }
-            } else if (id == R.id.nav_feedback) {
-                File file = new File(getExternalFilesDir("Logs"), GoApplication.LOG_FILE_NAME);
-                ShareUtils.shareFile(this, file, item.getTitle().toString());
-            } else if (id == R.id.nav_contact) {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Guhong-fks/virtual-positioning")));
-            }
-            mDrawerLayout.closeDrawer(GravityCompat.START);
-            return true;
-        });
+    private void initSearchBar() {
+        mMapBinding.btnOpenDrawer.setOnClickListener(v -> mBinding.drawerLayout.openDrawer(GravityCompat.START));
 
-        View headerView = navView.getHeaderView(0);
-        TextView appVersion = headerView.findViewById(R.id.app_version);
-        appVersion.setText(GoUtils.getVersionName(this));
+        mSearchAdapter = new SearchResultAdapter(poi -> {
+            if (mCurrentPage == PAGE_ROUTE) {
+                addRouteWaypointWgs(poi.wgsLat, poi.wgsLng);
+            } else {
+                selectWgsPoint(poi.wgsLat, poi.wgsLng, poi.name, false);
+            }
+            mOverlayManager.centerOnWgs(poi.wgsLat, poi.wgsLng, 16.0);
+            mContentBinding.searchLinear.setVisibility(View.GONE);
+            mMapBinding.etMapSearch.clearFocus();
+        });
+        mContentBinding.searchRecyclerView.setLayoutManager(new LinearLayoutManager(this));
+        mContentBinding.searchRecyclerView.addItemDecoration(new DividerItemDecoration(this, DividerItemDecoration.VERTICAL));
+        mContentBinding.searchRecyclerView.setAdapter(mSearchAdapter);
+
+        mMapBinding.etMapSearch.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                String q = mMapBinding.etMapSearch.getText().toString().trim();
+                if (!q.isEmpty()) {
+                    hideKeyboard(mMapBinding.etMapSearch);
+                    saveSearchHistoryAsync(q);
+                    String amapKey = sharedPreferences.getString("setting_amap_web_key", "");
+                    mSearchService.search(q, amapKey, new LocationSearchService.SearchCallback() {
+                        @Override
+                        public void onResults(List<LocationSearchService.PoiItem> items) {
+                            if (items.isEmpty()) {
+                                GoUtils.DisplayToast(MainActivity.this, getString(R.string.app_search_null));
+                                mContentBinding.searchLinear.setVisibility(View.GONE);
+                            } else {
+                                mSearchAdapter.submit(items);
+                                mContentBinding.searchLinear.setVisibility(View.VISIBLE);
+                            }
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            GoUtils.DisplayToast(MainActivity.this, message);
+                        }
+                    });
+                }
+                return true;
+            }
+            return false;
+        });
     }
 
     private void initMap() {
-        mMapView = findViewById(R.id.bdMapView);
-        mMapView.setTileSource(MapTileSources.GAODE_NORMAL);
-        mMapView.setMultiTouchControls(true);
-        mMapView.getZoomController().setVisibility(CustomZoomButtonsController.Visibility.NEVER);
-        mMapController = mMapView.getController();
-        mMapController.setZoom(15.5);
+        mMapBinding.bdMapView.setTileSource(MapTileSources.GAODE_NORMAL);
+        mMapBinding.bdMapView.setMultiTouchControls(true);
+        mMapBinding.bdMapView.getZoomController().setVisibility(CustomZoomButtonsController.Visibility.NEVER);
+        mOverlayManager = new MapOverlayManager(this, mMapBinding.bdMapView);
+        mOverlayManager.centerOnWgs(39.908722, 116.397499, 15.5);
 
-        double[] defaultGcj = MapUtils.wgs2gcj(116.397499, 39.908722);
-        mMapController.setCenter(new GeoPoint(defaultGcj[1], defaultGcj[0]));
-
-        MapEventsOverlay eventsOverlay = new MapEventsOverlay(new MapEventsReceiver() {
+        mMapBinding.bdMapView.getOverlays().add(0, new MapEventsOverlay(new MapEventsReceiver() {
             @Override
             public boolean singleTapConfirmedHelper(GeoPoint p) {
-                if (mSearchCard != null && mSearchCard.getVisibility() == View.VISIBLE) {
-                    mSearchCard.setVisibility(View.GONE);
+                if (mContentBinding.searchLinear.getVisibility() == View.VISIBLE) {
+                    mContentBinding.searchLinear.setVisibility(View.GONE);
                 }
-                double[] wgs = MapUtils.gcj02towgs84(p.getLongitude(), p.getLatitude());
+                double[] wgs = mOverlayManager.displayToWgs(p.getLongitude(), p.getLatitude());
                 if (mCurrentPage == PAGE_ROUTE) {
                     addRouteWaypointWgs(wgs[1], wgs[0]);
                 } else if (mCurrentPage == PAGE_SINGLE) {
-                    selectWgsPoint(wgs[1], wgs[0], String.format(Locale.US, "地图选点 (%.4f, %.4f)", wgs[1], wgs[0]));
+                    selectWgsPoint(wgs[1], wgs[0], String.format(Locale.US, "地图选点 (%.4f, %.4f)", wgs[1], wgs[0]), true);
                 }
                 return true;
             }
 
             @Override
             public boolean longPressHelper(GeoPoint p) {
-                double[] wgs = MapUtils.gcj02towgs84(p.getLongitude(), p.getLatitude());
+                double[] wgs = mOverlayManager.displayToWgs(p.getLongitude(), p.getLatitude());
                 if (mCurrentPage == PAGE_SINGLE) {
-                    selectWgsPoint(wgs[1], wgs[0], String.format(Locale.US, "地图选点 (%.4f, %.4f)", wgs[1], wgs[0]));
+                    selectWgsPoint(wgs[1], wgs[0], String.format(Locale.US, "地图选点 (%.4f, %.4f)", wgs[1], wgs[0]), true);
                 }
                 copyCoordsToClipboard(wgs[1], wgs[0]);
                 return true;
             }
-        });
-        mMapView.getOverlays().add(0, eventsOverlay);
-    }
+        }));
 
-    private void initMapButtons() {
-        ImageButton layerBtn = findViewById(R.id.btn_map_layer);
-        layerBtn.setOnClickListener(v -> {
-            mIsSatelliteMap = !mIsSatelliteMap;
-            mMapView.setTileSource(mIsSatelliteMap ? MapTileSources.GAODE_SATELLITE : MapTileSources.GAODE_NORMAL);
-            mMapView.invalidate();
-            GoUtils.DisplayToast(this, mIsSatelliteMap ? "已切换为卫星影像图" : "已切换为标准矢量图");
+        mMapBinding.btnMapLayer.setOnClickListener(v -> {
+            int layer = mOverlayManager.cycleLayer();
+            if (mCurrentPage == PAGE_SINGLE) mOverlayManager.showSingleMarker(mSelectedWgsLat, mSelectedWgsLng);
+            else if (mCurrentPage == PAGE_ROUTE) renderRouteOnMap();
+            if (!Double.isNaN(mLiveWgsLat) && !Double.isNaN(mLiveWgsLng)) {
+                mOverlayManager.updateLivePositionMarker(mLiveWgsLat, mLiveWgsLng, 0f);
+            }
+            GoUtils.DisplayToast(this, "已切换为：" + MapTileSources.getLayerName(layer));
         });
 
-        findViewById(R.id.cur_position).setOnClickListener(v -> {
+        mMapBinding.curPosition.setOnClickListener(v -> {
             if (isMockServStart && !Double.isNaN(mLiveWgsLat) && !Double.isNaN(mLiveWgsLng)) {
-                centerMapOnWgs(mLiveWgsLat, mLiveWgsLng, 16.5);
+                mOverlayManager.centerOnWgs(mLiveWgsLat, mLiveWgsLng, 16.5);
             } else {
                 moveToLastKnownLocation();
             }
         });
 
-        findViewById(R.id.zoom_in).setOnClickListener(v -> mMapController.zoomIn());
-        findViewById(R.id.zoom_out).setOnClickListener(v -> mMapController.zoomOut());
+        mMapBinding.zoomIn.setOnClickListener(v -> mMapBinding.bdMapView.getController().zoomIn());
+        mMapBinding.zoomOut.setOnClickListener(v -> mMapBinding.bdMapView.getController().zoomOut());
     }
 
     private void initSinglePointControls() {
-        mTvSingleStatus = findViewById(R.id.tv_single_status);
-        mTvSinglePlace = findViewById(R.id.tv_single_place);
-        mTvSingleCoords = findViewById(R.id.tv_single_coords);
-        mBtnSingleStart = findViewById(R.id.btn_single_start);
-        mBtnSingleStop = findViewById(R.id.btn_single_stop);
-
-        findViewById(R.id.btn_single_history).setOnClickListener(
-                v -> startActivity(new Intent(MainActivity.this, HistoryActivity.class)));
-        findViewById(R.id.input_pos).setOnClickListener(v -> showInputLocationDialog());
-        findViewById(R.id.btn_copy_coords).setOnClickListener(v -> {
+        mMapBinding.btnSingleHistory.setOnClickListener(
+                v -> mHistoryActivityLauncher.launch(new Intent(this, HistoryActivity.class)));
+        mMapBinding.inputPos.setOnClickListener(v -> showInputLocationDialog());
+        mMapBinding.btnCopyCoords.setOnClickListener(v -> {
             if (!Double.isNaN(mSelectedWgsLat) && !Double.isNaN(mSelectedWgsLng)) {
                 copyCoordsToClipboard(mSelectedWgsLat, mSelectedWgsLng);
             } else if (!Double.isNaN(mLiveWgsLat) && !Double.isNaN(mLiveWgsLng)) {
@@ -497,104 +481,337 @@ public class MainActivity extends BaseActivity {
                 GoUtils.DisplayToast(this, "请先选择坐标点");
             }
         });
-
-        mBtnSingleStart.setOnClickListener(this::doStartOrMoveSingleLocation);
-        mBtnSingleStop.setOnClickListener(v -> {
+        mMapBinding.btnSingleStart.setOnClickListener(this::doStartOrMoveSingleLocation);
+        mMapBinding.btnSingleStop.setOnClickListener(v -> {
             if (isMockServStart) {
                 stopGoLocation();
                 Snackbar.make(v, "模拟定位已停止", Snackbar.LENGTH_SHORT).show();
-                updateStatusIndicators();
             }
         });
+    }
+
+    private void selectWgsPoint(double wgsLat, double wgsLng, String fallbackName, boolean allowRegeo) {
+        mSelectedWgsLat = wgsLat;
+        mSelectedWgsLng = wgsLng;
+        mSelectedName = fallbackName;
+        mOverlayManager.showSingleMarker(wgsLat, wgsLng);
+        updateStatusIndicators();
+
+        if (allowRegeo) {
+            String amapKey = sharedPreferences.getString("setting_amap_web_key", "");
+            mSearchService.reverseGeocode(wgsLat, wgsLng, amapKey, resolvedAddress -> {
+                if (Math.abs(mSelectedWgsLat - wgsLat) < 1e-6 && Math.abs(mSelectedWgsLng - wgsLng) < 1e-6) {
+                    mSelectedName = resolvedAddress;
+                    updateStatusIndicators();
+                }
+            });
+        }
+    }
+
+    private void doStartOrMoveSingleLocation(View v) {
+        if (!ensureMockPrerequisites()) return;
+        if (Double.isNaN(mSelectedWgsLat) || Double.isNaN(mSelectedWgsLng)) {
+            Snackbar.make(v, "请先轻触地图选择目标位置", Snackbar.LENGTH_SHORT).show();
+            return;
+        }
+        double alt = parseDouble(sharedPreferences.getString("setting_altitude", "55.0"), 55.0);
+        if (isMockServStart && mServiceBinder != null) {
+            mServiceBinder.setPosition(mSelectedWgsLng, mSelectedWgsLat, alt);
+            Snackbar.make(v, "已传送到新位置", Snackbar.LENGTH_SHORT).show();
+        } else {
+            startGoLocation(mSelectedWgsLat, mSelectedWgsLng);
+            Snackbar.make(v, "单点模拟定位已启动", Snackbar.LENGTH_SHORT).show();
+        }
+        mLiveWgsLat = mSelectedWgsLat;
+        mLiveWgsLng = mSelectedWgsLng;
+        mOverlayManager.updateLivePositionMarker(mSelectedWgsLat, mSelectedWgsLng, 0f);
+        recordWgsLocationAsync(mSelectedWgsLng, mSelectedWgsLat, mSelectedName);
         updateStatusIndicators();
     }
 
-    private void copyCoordsToClipboard(double lat, double lng) {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("WGS84", String.format(Locale.US, "%.6f, %.6f", lat, lng)));
-            GoUtils.DisplayToast(this, getString(R.string.app_location_copy));
+    private boolean ensureMockPrerequisites() {
+        if (!GoUtils.isGpsOpened(this)) {
+            GoUtils.showEnableGpsDialog(this);
+            return false;
+        }
+        if (!Settings.canDrawOverlays(getApplicationContext())) {
+            GoUtils.showEnableFloatWindowDialog(this);
+            return false;
+        }
+        if (!GoUtils.isAllowMockLocation(this)) {
+            GoUtils.showEnableMockLocationDialog(this);
+            return false;
+        }
+        return true;
+    }
+
+    private void startGoLocation(double wgsLat, double wgsLng) {
+        double alt = parseDouble(sharedPreferences.getString("setting_altitude", "55.0"), 55.0);
+        Intent intent = new Intent(this, ServiceGo.class);
+        intent.putExtra(LNG_MSG_ID, wgsLng);
+        intent.putExtra(LAT_MSG_ID, wgsLat);
+        intent.putExtra(ALT_MSG_ID, alt);
+        startForegroundService(intent);
+        bindService(intent, mConnection, BIND_AUTO_CREATE);
+        isMockServStart = true;
+        updateStatusIndicators();
+    }
+
+    private void stopGoLocation() {
+        if (mServiceBinder != null) {
+            mServiceBinder.setLocationUpdateListener(null);
+            mServiceBinder.stopRoute();
+        }
+        if (mServiceBound) {
+            try {
+                unbindService(mConnection);
+            } catch (Exception ignored) {}
+            mServiceBound = false;
+        }
+        stopService(new Intent(this, ServiceGo.class));
+        isMockServStart = false;
+        mLiveWgsLat = Double.NaN;
+        mLiveWgsLng = Double.NaN;
+        mOverlayManager.removeLivePositionMarker();
+        mMapBinding.btnRoutePlay.setText("开始移动");
+        mMapBinding.progressRoute.setProgress(0);
+        updateStatusIndicators();
+    }
+
+    private void initRouteControls() {
+        mMapBinding.btnRouteLibrary.setOnClickListener(
+                v -> mRouteActivityLauncher.launch(new Intent(this, RouteActivity.class)));
+
+        mMapBinding.btnRouteSnap.setOnClickListener(v -> {
+            if (mCurrentRoutePoints.size() < 2) {
+                GoUtils.DisplayToast(this, getString(R.string.route_need_two_points));
+                return;
+            }
+            GoUtils.DisplayToast(this, "正在规划道路轨迹...");
+            String amapKey = sharedPreferences.getString("setting_amap_web_key", "");
+            mRoutePlanService.snapToRoad(mCurrentRoutePoints, mActiveSpeedKey, amapKey, new RoutePlanService.RoutePlanCallback() {
+                @Override
+                public void onPlanned(List<RoutePoint> snappedPoints, String providerLabel) {
+                    mCurrentRoutePoints.clear();
+                    mCurrentRoutePoints.addAll(snappedPoints);
+                    if (mServiceBinder != null) mServiceBinder.stopRoute();
+                    renderRouteOnMap();
+                    GoUtils.DisplayToast(MainActivity.this,
+                            "已通过" + providerLabel + "吸附道路（" + snappedPoints.size() + " 个轨迹点）");
+                }
+
+                @Override
+                public void onError(String message) {
+                    GoUtils.DisplayToast(MainActivity.this, message);
+                }
+            });
+        });
+
+        mMapBinding.tvFollowCamera.setOnClickListener(v -> {
+            mFollowCamera = !mFollowCamera;
+            mMapBinding.tvFollowCamera.setText(mFollowCamera ? "视角跟随: 开" : "视角跟随: 关");
+            mMapBinding.tvFollowCamera.setBackgroundResource(
+                    mFollowCamera ? R.drawable.bg_pill_status_active : R.drawable.bg_pill_status_idle);
+            mMapBinding.tvFollowCamera.setTextColor(Color.parseColor(mFollowCamera ? "#059669" : "#64748B"));
+        });
+
+        mMapBinding.btnSpeedWalk.setOnClickListener(v -> selectRouteSpeedKey("setting_walk"));
+        mMapBinding.btnSpeedRun.setOnClickListener(v -> selectRouteSpeedKey("setting_run"));
+        mMapBinding.btnSpeedBike.setOnClickListener(v -> selectRouteSpeedKey("setting_bike"));
+        updateSpeedButtonLabels();
+
+        mMapBinding.btnRouteUndo.setOnClickListener(v -> {
+            if (!mCurrentRoutePoints.isEmpty()) {
+                mCurrentRoutePoints.remove(mCurrentRoutePoints.size() - 1);
+                if (mServiceBinder != null) mServiceBinder.stopRoute();
+                renderRouteOnMap();
+            }
+        });
+
+        mMapBinding.btnRouteClear.setOnClickListener(v -> {
+            if (mServiceBinder != null) mServiceBinder.stopRoute();
+            mCurrentRoutePoints.clear();
+            mMapBinding.btnRoutePlay.setText("开始移动");
+            mMapBinding.progressRoute.setProgress(0);
+            if (!isMockServStart) mOverlayManager.removeLivePositionMarker();
+            renderRouteOnMap();
+        });
+
+        mMapBinding.btnRouteStop.setOnClickListener(v -> {
+            stopGoLocation();
+            Snackbar.make(v, "已停止路线模拟", Snackbar.LENGTH_SHORT).show();
+        });
+
+        mMapBinding.btnRouteSave.setOnClickListener(v -> showSaveRouteDialog());
+
+        mMapBinding.btnRoutePlay.setOnClickListener(v -> {
+            if (mCurrentRoutePoints.size() < 2) {
+                GoUtils.DisplayToast(this, getString(R.string.route_need_two_points));
+                return;
+            }
+            if (mServiceBinder != null && mServiceBinder.isRoutePlaying()) {
+                mServiceBinder.pauseRoute();
+                mMapBinding.btnRoutePlay.setText("继续移动");
+                return;
+            }
+            if (mServiceBinder != null && mServiceBinder.isRoutePaused()) {
+                mServiceBinder.resumeRoute();
+                mMapBinding.btnRoutePlay.setText("暂停移动");
+                GoUtils.DisplayToast(this, "已从断点继续路线移动");
+                return;
+            }
+            if (!ensureMockPrerequisites()) return;
+            if (!isMockServStart) {
+                RoutePoint first = mCurrentRoutePoints.get(0);
+                mPendingStartRoute = true;
+                startGoLocation(first.lat, first.lng);
+            } else {
+                startCurrentRoutePlayback();
+            }
+        });
+    }
+
+    private void addRouteWaypointWgs(double wgsLat, double wgsLng) {
+        double alt = parseDouble(sharedPreferences.getString("setting_altitude", "55.0"), 55.0);
+        mCurrentRoutePoints.add(new RoutePoint(wgsLat, wgsLng, alt, "节点" + (mCurrentRoutePoints.size() + 1)));
+        renderRouteOnMap();
+    }
+
+    private void renderRouteOnMap() {
+        mOverlayManager.renderRoute(mCurrentRoutePoints, new MapOverlayManager.RouteNodeInteractionListener() {
+            @Override
+            public void onNodeMoved(int index, double newWgsLat, double newWgsLng) {
+                if (index >= 0 && index < mCurrentRoutePoints.size()) {
+                    mCurrentRoutePoints.get(index).lat = newWgsLat;
+                    mCurrentRoutePoints.get(index).lng = newWgsLng;
+                    renderRouteOnMap();
+                }
+            }
+
+            @Override
+            public void onNodeClicked(int index) {
+                if (index < 0 || index >= mCurrentRoutePoints.size()) return;
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("节点 " + (index + 1))
+                        .setMessage("长按可拖动调整位置，是否删除该节点？")
+                        .setPositiveButton("删除节点", (d, w) -> {
+                            mCurrentRoutePoints.remove(index);
+                            if (mServiceBinder != null) mServiceBinder.stopRoute();
+                            renderRouteOnMap();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            }
+        });
+
+        int count = mCurrentRoutePoints.size();
+        if (!isMockServStart && count >= 2) {
+            RoutePoint first = mCurrentRoutePoints.get(0);
+            RoutePoint second = mCurrentRoutePoints.get(1);
+            float bearing = (float) RouteUtils.bearingBetween(first.lat, first.lng, second.lat, second.lng);
+            mLiveWgsLat = first.lat;
+            mLiveWgsLng = first.lng;
+            mOverlayManager.updateLivePositionMarker(first.lat, first.lng, bearing);
+        }
+
+        double dist = RouteUtils.calculateTotalDistance(mCurrentRoutePoints);
+        double speed = getActiveRouteSpeed();
+        long etaSec = speed > 0 ? Math.round(dist / speed) : 0;
+        mMapBinding.tvRouteNodes.setText(String.valueOf(count));
+        mMapBinding.tvRouteDist.setText(String.format(Locale.US, "%.2f km", dist / 1000.0));
+        mMapBinding.tvRouteEta.setText(String.format(Locale.US, "%d分%d秒", etaSec / 60, etaSec % 60));
+
+        if (!isMockServStart) {
+            if (count == 0) {
+                mMapBinding.tvRouteLiveTelemetry.setText("轻触地图添加起点与途经点（长按节点可拖动）");
+            } else if (count == 1) {
+                mMapBinding.tvRouteLiveTelemetry.setText("已设起点，继续点击地图添加终点");
+            } else {
+                RoutePoint first = mCurrentRoutePoints.get(0);
+                mMapBinding.tvRouteLiveTelemetry.setText(String.format(Locale.US, "就绪 · 起点 %.5f, %.5f", first.lat, first.lng));
+            }
+        }
+    }
+
+    private void startCurrentRoutePlayback() {
+        if (mServiceBinder == null || mCurrentRoutePoints.size() < 2) return;
+        double speed = getActiveRouteSpeed();
+        boolean loop = sharedPreferences.getBoolean("setting_route_loop", false);
+        mServiceBinder.startRoute(mCurrentRoutePoints, speed, loop);
+        mMapBinding.btnRoutePlay.setText("暂停移动");
+        updateStatusIndicators();
+        GoUtils.DisplayToast(this, "路线模拟移动已启动");
+    }
+
+    private void selectRouteSpeedKey(String prefKey) {
+        mActiveSpeedKey = prefKey;
+        updateSpeedButtonLabels();
+        if (mServiceBinder != null) mServiceBinder.setRouteSpeed(getActiveRouteSpeed());
+        renderRouteOnMap();
+    }
+
+    private double getActiveRouteSpeed() {
+        if ("setting_run".equals(mActiveSpeedKey)) {
+            return parseDouble(sharedPreferences.getString("setting_run", "3.6"), 3.6);
+        } else if ("setting_bike".equals(mActiveSpeedKey)) {
+            return parseDouble(sharedPreferences.getString("setting_bike", "10.0"), 10.0);
+        }
+        return parseDouble(sharedPreferences.getString("setting_walk", "1.2"), 1.2);
+    }
+
+    private void updateSpeedButtonLabels() {
+        double walk = parseDouble(sharedPreferences.getString("setting_walk", "1.2"), 1.2);
+        double run = parseDouble(sharedPreferences.getString("setting_run", "3.6"), 3.6);
+        double bike = parseDouble(sharedPreferences.getString("setting_bike", "10.0"), 10.0);
+        mMapBinding.btnSpeedWalk.setText(String.format(Locale.US, "步行 %.1f", walk));
+        mMapBinding.btnSpeedRun.setText(String.format(Locale.US, "跑步 %.1f", run));
+        mMapBinding.btnSpeedBike.setText(String.format(Locale.US, "骑行 %.1f", bike));
+
+        applySegmentStyle(mMapBinding.btnSpeedWalk, "setting_walk".equals(mActiveSpeedKey));
+        applySegmentStyle(mMapBinding.btnSpeedRun, "setting_run".equals(mActiveSpeedKey));
+        applySegmentStyle(mMapBinding.btnSpeedBike, "setting_bike".equals(mActiveSpeedKey));
+    }
+
+    private void applySegmentStyle(TextView tv, boolean active) {
+        if (active) {
+            tv.setBackgroundResource(R.drawable.bg_segmented_active);
+            tv.setTextColor(Color.WHITE);
+        } else {
+            tv.setBackground(null);
+            tv.setTextColor(Color.parseColor("#64748B"));
         }
     }
 
     private void updateStatusIndicators() {
-        if (mTvTopStatusPill != null) {
-            if (isMockServStart) {
-                mTvTopStatusPill.setText("● 运行中");
-                mTvTopStatusPill.setBackgroundResource(R.drawable.bg_pill_status_active);
-                mTvTopStatusPill.setTextColor(Color.parseColor("#059669"));
-            } else {
-                mTvTopStatusPill.setText("● 待机");
-                mTvTopStatusPill.setBackgroundResource(R.drawable.bg_pill_status_idle);
-                mTvTopStatusPill.setTextColor(Color.parseColor("#64748B"));
-            }
+        if (isMockServStart) {
+            mMapBinding.tvTopStatusPill.setText("● 运行中");
+            mMapBinding.tvTopStatusPill.setBackgroundResource(R.drawable.bg_pill_status_active);
+            mMapBinding.tvTopStatusPill.setTextColor(Color.parseColor("#059669"));
+        } else {
+            mMapBinding.tvTopStatusPill.setText("● 待机");
+            mMapBinding.tvTopStatusPill.setBackgroundResource(R.drawable.bg_pill_status_idle);
+            mMapBinding.tvTopStatusPill.setTextColor(Color.parseColor("#64748B"));
         }
 
-        if (mTvSingleStatus != null) {
-            boolean hasPoint = !Double.isNaN(mSelectedWgsLat) && !Double.isNaN(mSelectedWgsLng);
-            if (isMockServStart) {
-                mTvSingleStatus.setText("● 定位运行中");
-                mTvSingleStatus.setBackgroundResource(R.drawable.bg_pill_status_active);
-                mTvSingleStatus.setTextColor(Color.parseColor("#059669"));
-                mBtnSingleStart.setText(hasPoint ? "传送到选中位置" : "更新模拟位置");
-                mBtnSingleStop.setVisibility(View.VISIBLE);
-            } else {
-                mTvSingleStatus.setText("单点选点");
-                mTvSingleStatus.setBackgroundResource(R.drawable.bg_pill_status_idle);
-                mTvSingleStatus.setTextColor(Color.parseColor("#0F766E"));
-                mBtnSingleStart.setText("启动单点定位");
-                mBtnSingleStop.setVisibility(View.GONE);
-            }
-            if (hasPoint) {
-                mTvSinglePlace.setText(TextUtils.isEmpty(mSelectedName) ? "已选目标点" : mSelectedName);
-                mTvSingleCoords.setText(String.format(Locale.US, "WGS84: %.6f, %.6f", mSelectedWgsLat, mSelectedWgsLng));
-            } else {
-                mTvSinglePlace.setText("轻触地图任意位置选点");
-                mTvSingleCoords.setText("WGS84: -- , --");
-            }
+        boolean hasPoint = !Double.isNaN(mSelectedWgsLat) && !Double.isNaN(mSelectedWgsLng);
+        if (isMockServStart) {
+            mMapBinding.tvSingleStatus.setText("● 定位运行中");
+            mMapBinding.tvSingleStatus.setBackgroundResource(R.drawable.bg_pill_status_active);
+            mMapBinding.tvSingleStatus.setTextColor(Color.parseColor("#059669"));
+            mMapBinding.btnSingleStart.setText(hasPoint ? "传送到选中位置" : "更新模拟位置");
+            mMapBinding.btnSingleStop.setVisibility(View.VISIBLE);
+        } else {
+            mMapBinding.tvSingleStatus.setText("单点选点");
+            mMapBinding.tvSingleStatus.setBackgroundResource(R.drawable.bg_pill_status_idle);
+            mMapBinding.tvSingleStatus.setTextColor(Color.parseColor("#0F766E"));
+            mMapBinding.btnSingleStart.setText("启动单点定位");
+            mMapBinding.btnSingleStop.setVisibility(View.GONE);
         }
-
-        if (mBtnRouteStop != null) {
-            mBtnRouteStop.setVisibility(isMockServStart ? View.VISIBLE : View.GONE);
-        }
-    }
-
-    /**
-     * Renders or updates the live moving position puck (radar halo + directional arrow) on the map.
-     */
-    private void updateLivePositionMarker(double wgsLat, double wgsLng, float bearingDeg) {
-        if (mMapView == null) return;
-        double[] gcj = MapUtils.wgs2gcj(wgsLng, wgsLat);
-        GeoPoint gp = new GeoPoint(gcj[1], gcj[0]);
-        if (mLivePositionMarker == null) {
-            mLivePositionMarker = new Marker(mMapView);
-            mLivePositionMarker.setIcon(ContextCompat.getDrawable(this, R.drawable.ic_live_location_puck));
-            mLivePositionMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
-            mLivePositionMarker.setFlat(true);
-            mLivePositionMarker.setInfoWindow(null);
-        }
-        mLivePositionMarker.setPosition(gp);
-        // osmdroid Marker rotation is counter-clockwise; negate geographic clockwise bearing
-        mLivePositionMarker.setRotation(-bearingDeg);
-        ensureLiveMarkerOnTop();
-        mMapView.invalidate();
-    }
-
-    private void ensureLiveMarkerOnTop() {
-        if (mMapView == null || mLivePositionMarker == null) return;
-        mMapView.getOverlays().remove(mLivePositionMarker);
-        if (isMockServStart || !Double.isNaN(mLiveWgsLat)) {
-            mMapView.getOverlays().add(mLivePositionMarker);
-        }
-    }
-
-    private void removeLivePositionMarker() {
-        if (mMapView != null && mLivePositionMarker != null) {
-            mMapView.getOverlays().remove(mLivePositionMarker);
-            mMapView.invalidate();
-        }
-        mLiveWgsLat = Double.NaN;
-        mLiveWgsLng = Double.NaN;
+        mMapBinding.tvSinglePlace.setText(hasPoint && !TextUtils.isEmpty(mSelectedName) ? mSelectedName : "轻触地图任意位置选点");
+        mMapBinding.tvSingleCoords.setText(hasPoint
+                ? String.format(Locale.US, "WGS84: %.6f, %.6f", mSelectedWgsLat, mSelectedWgsLng)
+                : "WGS84: -- , --");
+        mMapBinding.btnRouteStop.setVisibility(isMockServStart ? View.VISIBLE : View.GONE);
     }
 
     @SuppressLint("MissingPermission")
@@ -609,130 +826,36 @@ public class MainActivity extends BaseActivity {
             Location loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             if (loc == null) loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
             if (loc != null) {
-                centerMapOnWgs(loc.getLatitude(), loc.getLongitude(), 16.0);
+                mOverlayManager.centerOnWgs(loc.getLatitude(), loc.getLongitude(), 16.0);
             }
-        } catch (Exception e) {
-            XLog.e("MainActivity: moveToLastKnownLocation error");
-        }
-    }
-
-    private void centerMapOnWgs(double wgsLat, double wgsLng, double zoom) {
-        double[] gcj = MapUtils.wgs2gcj(wgsLng, wgsLat);
-        mMapController.setZoom(zoom);
-        mMapController.animateTo(new GeoPoint(gcj[1], gcj[0]));
-    }
-
-    private void selectWgsPoint(double wgsLat, double wgsLng, String name) {
-        mSelectedWgsLat = wgsLat;
-        mSelectedWgsLng = wgsLng;
-        mSelectedName = name != null ? name : "";
-        restoreSingleMarker();
-        updateStatusIndicators();
-    }
-
-    private void restoreSingleMarker() {
-        if (mMapView == null || Double.isNaN(mSelectedWgsLat) || Double.isNaN(mSelectedWgsLng)) return;
-        double[] gcj = MapUtils.wgs2gcj(mSelectedWgsLng, mSelectedWgsLat);
-        GeoPoint gp = new GeoPoint(gcj[1], gcj[0]);
-        if (mSelectedMarker == null) {
-            mSelectedMarker = new Marker(mMapView);
-            mSelectedMarker.setIcon(ContextCompat.getDrawable(this, R.drawable.ic_map_pin));
-            mSelectedMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
-            mSelectedMarker.setInfoWindow(null);
-        }
-        if (!mMapView.getOverlays().contains(mSelectedMarker)) {
-            mMapView.getOverlays().add(mSelectedMarker);
-        }
-        mSelectedMarker.setPosition(gp);
-        mMapView.invalidate();
-    }
-
-    private void hideSingleMarker() {
-        if (mMapView != null && mSelectedMarker != null) {
-            mMapView.getOverlays().remove(mSelectedMarker);
-            mMapView.invalidate();
-        }
-    }
-
-    private void doStartOrMoveSingleLocation(View v) {
-        if (!GoUtils.isGpsOpened(this)) {
-            GoUtils.showEnableGpsDialog(this);
-            return;
-        }
-        if (!Settings.canDrawOverlays(getApplicationContext())) {
-            GoUtils.showEnableFloatWindowDialog(this);
-            return;
-        }
-        if (!GoUtils.isAllowMockLocation(this)) {
-            GoUtils.showEnableMockLocationDialog(this);
-            return;
-        }
-        if (Double.isNaN(mSelectedWgsLat) || Double.isNaN(mSelectedWgsLng)) {
-            Snackbar.make(v, "请先轻触地图选择目标位置", Snackbar.LENGTH_SHORT).show();
-            return;
-        }
-
-        if (isMockServStart) {
-            double alt = parseDouble(sharedPreferences.getString("setting_altitude", "55.0"), 55.0);
-            if (mServiceBinder != null) {
-                mServiceBinder.setPosition(mSelectedWgsLng, mSelectedWgsLat, alt);
-            }
-            updateLivePositionMarker(mSelectedWgsLat, mSelectedWgsLng, 0f);
-            recordWgsLocation(mSelectedWgsLng, mSelectedWgsLat, mSelectedName);
-            Snackbar.make(v, "已传送到新位置", Snackbar.LENGTH_SHORT).show();
-        } else {
-            startGoLocation(mSelectedWgsLat, mSelectedWgsLng);
-            updateLivePositionMarker(mSelectedWgsLat, mSelectedWgsLng, 0f);
-            recordWgsLocation(mSelectedWgsLng, mSelectedWgsLat, mSelectedName);
-            Snackbar.make(v, "单点模拟定位已启动", Snackbar.LENGTH_SHORT).show();
-        }
-        updateStatusIndicators();
-    }
-
-    private void startGoLocation(double wgsLat, double wgsLng) {
-        double alt = parseDouble(sharedPreferences.getString("setting_altitude", "55.0"), 55.0);
-        Intent serviceGoIntent = new Intent(MainActivity.this, ServiceGo.class);
-        serviceGoIntent.putExtra(LNG_MSG_ID, wgsLng);
-        serviceGoIntent.putExtra(LAT_MSG_ID, wgsLat);
-        serviceGoIntent.putExtra(ALT_MSG_ID, alt);
-        startForegroundService(serviceGoIntent);
-        bindService(serviceGoIntent, mConnection, BIND_AUTO_CREATE);
-        isMockServStart = true;
-        updateStatusIndicators();
-    }
-
-    private void stopGoLocation() {
-        if (mServiceBinder != null) {
-            mServiceBinder.setLocationUpdateListener(null);
-            mServiceBinder.stopRoute();
-        }
-        try {
-            unbindService(mConnection);
         } catch (Exception ignored) {}
-        stopService(new Intent(MainActivity.this, ServiceGo.class));
-        isMockServStart = false;
-        removeLivePositionMarker();
-        if (mBtnRoutePlay != null) mBtnRoutePlay.setText("开始移动");
-        if (mProgressRoute != null) mProgressRoute.setProgress(0);
-        updateStatusIndicators();
     }
 
-    public static boolean showLocation(String name, String bd09Lon, String bd09Lat) {
-        if (sInstance == null) return false;
-        try {
-            double lon = Double.parseDouble(bd09Lon);
-            double lat = Double.parseDouble(bd09Lat);
-            double[] wgs = MapUtils.bd2wgs(lon, lat);
-            sInstance.runOnUiThread(() -> {
-                if (sInstance.mBottomNav != null) sInstance.mBottomNav.setSelectedItemId(R.id.tab_single);
-                sInstance.switchToPage(PAGE_SINGLE);
-                sInstance.selectWgsPoint(wgs[1], wgs[0], name);
-                sInstance.centerMapOnWgs(wgs[1], wgs[0], 16.0);
-            });
-            return true;
-        } catch (Exception e) {
-            return false;
+    private void showSaveRouteDialog() {
+        if (mCurrentRoutePoints.size() < 2) {
+            GoUtils.DisplayToast(this, getString(R.string.route_need_two_points));
+            return;
         }
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setHint("输入路线名称");
+        new AlertDialog.Builder(this)
+                .setTitle("保存路线")
+                .setView(input)
+                .setPositiveButton("保存", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    final String finalName = name.isEmpty()
+                            ? "路线 " + GoUtils.timeStamp2Date(String.valueOf(System.currentTimeMillis() / 1000L))
+                            : name;
+                    final List<RoutePoint> copy = new ArrayList<>(mCurrentRoutePoints);
+                    final double dist = RouteUtils.calculateTotalDistance(copy);
+                    AppExecutors.diskIO(() -> {
+                        mRouteDb.insertRoute(finalName, copy, dist, "");
+                        AppExecutors.mainThread(() -> GoUtils.DisplayToast(this, getString(R.string.route_save_ok)));
+                    });
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void showInputLocationDialog() {
@@ -776,8 +899,8 @@ public class MainActivity extends BaseActivity {
                     wgsLng = wgs[0];
                     wgsLat = wgs[1];
                 }
-                selectWgsPoint(wgsLat, wgsLng, String.format(Locale.US, "坐标定位 (%.4f, %.4f)", wgsLat, wgsLng));
-                centerMapOnWgs(wgsLat, wgsLng, 16.0);
+                selectWgsPoint(wgsLat, wgsLng, String.format(Locale.US, "坐标定位 (%.4f, %.4f)", wgsLat, wgsLng), true);
+                mOverlayManager.centerOnWgs(wgsLat, wgsLng, 16.0);
                 alertDialog.dismiss();
             } catch (NumberFormatException e) {
                 GoUtils.DisplayToast(this, getString(R.string.app_error_input));
@@ -785,343 +908,41 @@ public class MainActivity extends BaseActivity {
         });
     }
 
-    private void initStoreHistory() {
-        DataBaseHistoryLocation locDbHelper = new DataBaseHistoryLocation(getApplicationContext());
-        mLocationHistoryDB = locDbHelper.getWritableDatabase();
-        DataBaseHistorySearch searchDbHelper = new DataBaseHistorySearch(getApplicationContext());
-        mSearchHistoryDB = searchDbHelper.getWritableDatabase();
-    }
-
-    private void recordWgsLocation(double wgsLng, double wgsLat, String name) {
-        if (mLocationHistoryDB == null) return;
-        double[] bd = MapUtils.wgs2bd09(wgsLng, wgsLat);
-        ContentValues cv = new ContentValues();
-        cv.put(DataBaseHistoryLocation.DB_COLUMN_LOCATION,
-                !TextUtils.isEmpty(name) ? name : getString(R.string.history_location_default_name));
-        cv.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_WGS84, String.valueOf(wgsLng));
-        cv.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_WGS84, String.valueOf(wgsLat));
-        cv.put(DataBaseHistoryLocation.DB_COLUMN_TIMESTAMP, System.currentTimeMillis() / 1000L);
-        cv.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_CUSTOM, String.valueOf(bd[0]));
-        cv.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_CUSTOM, String.valueOf(bd[1]));
-        DataBaseHistoryLocation.saveHistoryLocation(mLocationHistoryDB, cv);
-    }
-
-    private void saveSearchHistory(String query) {
-        if (mSearchHistoryDB == null) return;
-        ContentValues cv = new ContentValues();
-        cv.put(DataBaseHistorySearch.DB_COLUMN_KEY, query);
-        cv.put(DataBaseHistorySearch.DB_COLUMN_TIMESTAMP, System.currentTimeMillis() / 1000L);
-        DataBaseHistorySearch.saveHistorySearch(mSearchHistoryDB, cv);
-    }
-
-    private void performNominatimSearch(String query) {
-        try {
-            String url = "https://nominatim.openstreetmap.org/search?format=json&limit=8&q="
-                    + URLEncoder.encode(query, "UTF-8");
-            Request req = new Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "VirtualPositioning-Android/1.15.0")
-                    .get()
-                    .build();
-            mOkHttpClient.newCall(req).enqueue(new Callback() {
-                @Override
-                public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                    runOnUiThread(() -> GoUtils.DisplayToast(MainActivity.this, getString(R.string.app_error_search)));
-                }
-
-                @Override
-                public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
-                    String body = response.body() != null ? response.body().string() : "[]";
-                    List<Map<String, String>> results = new ArrayList<>();
-                    try {
-                        JSONArray arr = new JSONArray(body);
-                        for (int i = 0; i < arr.length(); i++) {
-                            JSONObject obj = arr.getJSONObject(i);
-                            String display = obj.optString("display_name", "");
-                            String lat = obj.optString("lat", "");
-                            String lon = obj.optString("lon", "");
-                            if (!lat.isEmpty() && !lon.isEmpty()) {
-                                Map<String, String> row = new HashMap<>();
-                                row.put(POI_NAME, display.split(",")[0]);
-                                row.put(POI_ADDRESS, display);
-                                row.put(POI_LATITUDE, lat);
-                                row.put(POI_LONGITUDE, lon);
-                                results.add(row);
-                            }
-                        }
-                    } catch (Exception ignored) {}
-
-                    runOnUiThread(() -> {
-                        if (results.isEmpty()) {
-                            GoUtils.DisplayToast(MainActivity.this, getString(R.string.app_search_null));
-                            mSearchCard.setVisibility(View.GONE);
-                            return;
-                        }
-                        mSearchCard.setVisibility(View.VISIBLE);
-                        SimpleAdapter adapter = new SimpleAdapter(
-                                MainActivity.this,
-                                results,
-                                android.R.layout.simple_list_item_2,
-                                new String[]{POI_NAME, POI_ADDRESS},
-                                new int[]{android.R.id.text1, android.R.id.text2});
-                        mSearchList.setAdapter(adapter);
-                        mSearchList.setOnItemClickListener((parent, view, pos, id) -> {
-                            Map<String, String> item = results.get(pos);
-                            double lat = parseDouble(item.get(POI_LATITUDE), 39.9087);
-                            double lon = parseDouble(item.get(POI_LONGITUDE), 116.3975);
-                            if (mCurrentPage == PAGE_ROUTE) {
-                                addRouteWaypointWgs(lat, lon);
-                            } else {
-                                selectWgsPoint(lat, lon, item.get(POI_NAME));
-                            }
-                            centerMapOnWgs(lat, lon, 16.0);
-                            mSearchCard.setVisibility(View.GONE);
-                            mEtMapSearch.clearFocus();
-                        });
-                    });
-                }
-            });
-        } catch (Exception e) {
-            GoUtils.DisplayToast(this, getString(R.string.app_error_search));
-        }
-    }
-
-    /*============================== 页面 2：线路模式 ==============================*/
-    private void initRouteControls() {
-        mRouteDb = new DataBaseRoute(getApplicationContext());
-        mTvRouteNodes = findViewById(R.id.tv_route_nodes);
-        mTvRouteDist = findViewById(R.id.tv_route_dist);
-        mTvRouteEta = findViewById(R.id.tv_route_eta);
-        mTvRouteTelemetry = findViewById(R.id.tv_route_live_telemetry);
-        mTvFollowCamera = findViewById(R.id.tv_follow_camera);
-        mProgressRoute = findViewById(R.id.progress_route);
-        mBtnRoutePlay = findViewById(R.id.btn_route_play);
-        mBtnRouteStop = findViewById(R.id.btn_route_stop);
-        mBtnSpeedWalk = findViewById(R.id.btn_speed_walk);
-        mBtnSpeedRun = findViewById(R.id.btn_speed_run);
-        mBtnSpeedBike = findViewById(R.id.btn_speed_bike);
-
-        findViewById(R.id.btn_route_library).setOnClickListener(
-                v -> mRouteActivityLauncher.launch(new Intent(MainActivity.this, RouteActivity.class)));
-
-        mTvFollowCamera.setOnClickListener(v -> {
-            mFollowCamera = !mFollowCamera;
-            mTvFollowCamera.setText(mFollowCamera ? "视角跟随: 开" : "视角跟随: 关");
-            mTvFollowCamera.setBackgroundResource(
-                    mFollowCamera ? R.drawable.bg_pill_status_active : R.drawable.bg_pill_status_idle);
-            mTvFollowCamera.setTextColor(Color.parseColor(mFollowCamera ? "#059669" : "#64748B"));
-        });
-
-        mBtnSpeedWalk.setOnClickListener(v -> selectRouteSpeedKey("setting_walk"));
-        mBtnSpeedRun.setOnClickListener(v -> selectRouteSpeedKey("setting_run"));
-        mBtnSpeedBike.setOnClickListener(v -> selectRouteSpeedKey("setting_bike"));
-        updateSpeedButtonLabels();
-
-        findViewById(R.id.btn_route_undo).setOnClickListener(v -> {
-            if (!mCurrentRoutePoints.isEmpty()) {
-                mCurrentRoutePoints.remove(mCurrentRoutePoints.size() - 1);
-                renderRouteOnMap();
-            }
-        });
-
-        findViewById(R.id.btn_route_clear).setOnClickListener(v -> {
-            if (mServiceBinder != null) mServiceBinder.stopRoute();
-            mCurrentRoutePoints.clear();
-            mBtnRoutePlay.setText("开始移动");
-            if (mProgressRoute != null) mProgressRoute.setProgress(0);
-            if (!isMockServStart) removeLivePositionMarker();
-            renderRouteOnMap();
-        });
-
-        mBtnRouteStop.setOnClickListener(v -> {
-            stopGoLocation();
-            Snackbar.make(v, "已停止路线模拟", Snackbar.LENGTH_SHORT).show();
-        });
-
-        findViewById(R.id.btn_route_save).setOnClickListener(v -> showSaveRouteDialog());
-
-        mBtnRoutePlay.setOnClickListener(v -> {
-            if (mCurrentRoutePoints.size() < 2) {
-                GoUtils.DisplayToast(this, getString(R.string.route_need_two_points));
-                return;
-            }
-            if (mServiceBinder != null && mServiceBinder.isRoutePlaying()) {
-                mServiceBinder.pauseRoute();
-                mBtnRoutePlay.setText("继续移动");
-                return;
-            }
-            if (!GoUtils.isAllowMockLocation(this)) {
-                GoUtils.showEnableMockLocationDialog(this);
-                return;
-            }
-            if (!Settings.canDrawOverlays(getApplicationContext())) {
-                GoUtils.showEnableFloatWindowDialog(this);
-                return;
-            }
-            if (!isMockServStart) {
-                RoutePoint first = mCurrentRoutePoints.get(0);
-                mPendingStartRoute = true;
-                startGoLocation(first.lat, first.lng);
-            } else {
-                startCurrentRoutePlayback();
-            }
+    private void recordWgsLocationAsync(double wgsLng, double wgsLat, String name) {
+        AppExecutors.diskIO(() -> {
+            double[] bd = MapUtils.wgs2bd09(wgsLng, wgsLat);
+            ContentValues cv = new ContentValues();
+            cv.put(DataBaseHistoryLocation.DB_COLUMN_LOCATION,
+                    !TextUtils.isEmpty(name) ? name : getString(R.string.history_location_default_name));
+            cv.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_WGS84, String.valueOf(wgsLng));
+            cv.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_WGS84, String.valueOf(wgsLat));
+            cv.put(DataBaseHistoryLocation.DB_COLUMN_TIMESTAMP, System.currentTimeMillis() / 1000L);
+            cv.put(DataBaseHistoryLocation.DB_COLUMN_LONGITUDE_CUSTOM, String.valueOf(bd[0]));
+            cv.put(DataBaseHistoryLocation.DB_COLUMN_LATITUDE_CUSTOM, String.valueOf(bd[1]));
+            DataBaseHistoryLocation.saveHistoryLocation(mLocDbHelper.getWritableDatabase(), cv);
         });
     }
 
-    private void selectRouteSpeedKey(String prefKey) {
-        mActiveSpeedKey = prefKey;
-        updateSpeedButtonLabels();
-        if (mServiceBinder != null) {
-            mServiceBinder.setRouteSpeed(getActiveRouteSpeed());
-        }
-        renderRouteOnMap();
+    private void saveSearchHistoryAsync(String query) {
+        AppExecutors.diskIO(() -> {
+            ContentValues cv = new ContentValues();
+            cv.put(DataBaseHistorySearch.DB_COLUMN_KEY, query);
+            cv.put(DataBaseHistorySearch.DB_COLUMN_TIMESTAMP, System.currentTimeMillis() / 1000L);
+            DataBaseHistorySearch.saveHistorySearch(mSearchDbHelper.getWritableDatabase(), cv);
+        });
     }
 
-    private double getActiveRouteSpeed() {
-        if ("setting_run".equals(mActiveSpeedKey)) {
-            return parseDouble(sharedPreferences.getString("setting_run", "3.6"), 3.6);
-        } else if ("setting_bike".equals(mActiveSpeedKey)) {
-            return parseDouble(sharedPreferences.getString("setting_bike", "10.0"), 10.0);
-        }
-        return parseDouble(sharedPreferences.getString("setting_walk", "1.2"), 1.2);
-    }
-
-    private void updateSpeedButtonLabels() {
-        if (mBtnSpeedWalk == null) return;
-        double walk = parseDouble(sharedPreferences.getString("setting_walk", "1.2"), 1.2);
-        double run = parseDouble(sharedPreferences.getString("setting_run", "3.6"), 3.6);
-        double bike = parseDouble(sharedPreferences.getString("setting_bike", "10.0"), 10.0);
-        mBtnSpeedWalk.setText(String.format(Locale.US, "步行 %.1f", walk));
-        mBtnSpeedRun.setText(String.format(Locale.US, "跑步 %.1f", run));
-        mBtnSpeedBike.setText(String.format(Locale.US, "骑行 %.1f", bike));
-
-        applySegmentStyle(mBtnSpeedWalk, "setting_walk".equals(mActiveSpeedKey));
-        applySegmentStyle(mBtnSpeedRun, "setting_run".equals(mActiveSpeedKey));
-        applySegmentStyle(mBtnSpeedBike, "setting_bike".equals(mActiveSpeedKey));
-    }
-
-    private void applySegmentStyle(TextView tv, boolean active) {
-        if (active) {
-            tv.setBackgroundResource(R.drawable.bg_segmented_active);
-            tv.setTextColor(Color.WHITE);
-        } else {
-            tv.setBackground(null);
-            tv.setTextColor(Color.parseColor("#64748B"));
+    private void copyCoordsToClipboard(double lat, double lng) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("WGS84", String.format(Locale.US, "%.6f, %.6f", lat, lng)));
+            GoUtils.DisplayToast(this, getString(R.string.app_location_copy));
         }
     }
 
-    private void addRouteWaypointWgs(double wgsLat, double wgsLng) {
-        double alt = parseDouble(sharedPreferences.getString("setting_altitude", "55.0"), 55.0);
-        mCurrentRoutePoints.add(new RoutePoint(wgsLat, wgsLng, alt, "节点" + (mCurrentRoutePoints.size() + 1)));
-        renderRouteOnMap();
-    }
-
-    private void clearRouteOverlays() {
-        if (mMapView == null) return;
-        for (Marker m : mRouteMarkers) {
-            mMapView.getOverlays().remove(m);
-        }
-        mRouteMarkers.clear();
-        if (mRoutePolyline != null) {
-            mMapView.getOverlays().remove(mRoutePolyline);
-            mRoutePolyline = null;
-        }
-        mMapView.invalidate();
-    }
-
-    private void renderRouteOnMap() {
-        clearRouteOverlays();
-        List<GeoPoint> gcjPoints = new ArrayList<>();
-        int count = mCurrentRoutePoints.size();
-        for (int i = 0; i < count; i++) {
-            RoutePoint p = mCurrentRoutePoints.get(i);
-            double[] gcj = MapUtils.wgs2gcj(p.lng, p.lat);
-            gcjPoints.add(new GeoPoint(gcj[1], gcj[0]));
-        }
-
-        if (gcjPoints.size() >= 2) {
-            mRoutePolyline = new Polyline(mMapView);
-            mRoutePolyline.setPoints(gcjPoints);
-            mRoutePolyline.getOutlinePaint().setColor(Color.parseColor("#0D9488"));
-            mRoutePolyline.getOutlinePaint().setStrokeWidth(11f);
-            mRoutePolyline.getOutlinePaint().setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            mMapView.getOverlays().add(mRoutePolyline);
-        }
-
-        for (int i = 0; i < count; i++) {
-            Marker marker = new Marker(mMapView);
-            marker.setPosition(gcjPoints.get(i));
-            marker.setIcon(MapMarkerFactory.createWaypointMarker(this, i, count));
-            marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
-            marker.setInfoWindow(null);
-            mMapView.getOverlays().add(marker);
-            mRouteMarkers.add(marker);
-        }
-
-        // Show preview live position puck at start point when route is ready (before movement begins)
-        if (!isMockServStart && count >= 2) {
-            RoutePoint first = mCurrentRoutePoints.get(0);
-            RoutePoint second = mCurrentRoutePoints.get(1);
-            float initialBearing = (float) RouteUtils.bearingBetween(first.lat, first.lng, second.lat, second.lng);
-            mLiveWgsLat = first.lat;
-            mLiveWgsLng = first.lng;
-            updateLivePositionMarker(first.lat, first.lng, initialBearing);
-        } else {
-            ensureLiveMarkerOnTop();
-        }
-        mMapView.invalidate();
-
-        double dist = RouteUtils.calculateTotalDistance(mCurrentRoutePoints);
-        double speed = getActiveRouteSpeed();
-        long etaSec = speed > 0 ? Math.round(dist / speed) : 0;
-        if (mTvRouteNodes != null) mTvRouteNodes.setText(String.valueOf(count));
-        if (mTvRouteDist != null) mTvRouteDist.setText(String.format(Locale.US, "%.2f km", dist / 1000.0));
-        if (mTvRouteEta != null) mTvRouteEta.setText(String.format(Locale.US, "%d分%d秒", etaSec / 60, etaSec % 60));
-
-        if (mTvRouteTelemetry != null && !isMockServStart) {
-            if (count == 0) {
-                mTvRouteTelemetry.setText("轻触地图添加起点与途经点");
-            } else if (count == 1) {
-                mTvRouteTelemetry.setText("已设起点，请继续点击地图添加终点");
-            } else {
-                RoutePoint first = mCurrentRoutePoints.get(0);
-                mTvRouteTelemetry.setText(String.format(Locale.US, "就绪 · 起点 %.5f, %.5f", first.lat, first.lng));
-            }
-        }
-    }
-
-    private void startCurrentRoutePlayback() {
-        if (mServiceBinder == null || mCurrentRoutePoints.size() < 2) return;
-        double speed = getActiveRouteSpeed();
-        boolean loop = sharedPreferences.getBoolean("setting_route_loop", false);
-        mServiceBinder.startRoute(mCurrentRoutePoints, speed, loop);
-        if (mBtnRoutePlay != null) mBtnRoutePlay.setText("暂停移动");
-        updateStatusIndicators();
-        GoUtils.DisplayToast(this, "路线模拟移动已启动");
-    }
-
-    private void showSaveRouteDialog() {
-        if (mCurrentRoutePoints.size() < 2) {
-            GoUtils.DisplayToast(this, getString(R.string.route_need_two_points));
-            return;
-        }
-        EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
-        input.setHint("输入路线名称");
-        new AlertDialog.Builder(this)
-                .setTitle("保存路线")
-                .setView(input)
-                .setPositiveButton("保存", (d, w) -> {
-                    String name = input.getText().toString().trim();
-                    if (name.isEmpty()) {
-                        name = "路线 " + GoUtils.timeStamp2Date(String.valueOf(System.currentTimeMillis() / 1000L));
-                    }
-                    double dist = RouteUtils.calculateTotalDistance(mCurrentRoutePoints);
-                    mRouteDb.insertRoute(name, mCurrentRoutePoints, dist, "");
-                    GoUtils.DisplayToast(this, getString(R.string.route_save_ok));
-                })
-                .setNegativeButton("取消", null)
-                .show();
+    private void hideKeyboard(View v) {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
     }
 
     private static double parseDouble(String raw, double fallback) {
@@ -1130,6 +951,56 @@ public class MainActivity extends BaseActivity {
             return Double.parseDouble(raw.trim());
         } catch (NumberFormatException e) {
             return fallback;
+        }
+    }
+
+    private static class SearchResultAdapter extends RecyclerView.Adapter<SearchResultAdapter.VH> {
+        interface OnPoiClickListener {
+            void onPoiClick(LocationSearchService.PoiItem item);
+        }
+
+        private final List<LocationSearchService.PoiItem> items = new ArrayList<>();
+        private final OnPoiClickListener listener;
+
+        SearchResultAdapter(OnPoiClickListener listener) {
+            this.listener = listener;
+        }
+
+        void submit(List<LocationSearchService.PoiItem> next) {
+            items.clear();
+            items.addAll(next);
+            notifyDataSetChanged();
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View v = LayoutInflater.from(parent.getContext()).inflate(android.R.layout.simple_list_item_2, parent, false);
+            return new VH(v);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH holder, int position) {
+            LocationSearchService.PoiItem item = items.get(position);
+            holder.title.setText(item.name);
+            holder.sub.setText(item.address);
+            holder.itemView.setOnClickListener(v -> listener.onPoiClick(item));
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+
+        static class VH extends RecyclerView.ViewHolder {
+            final TextView title;
+            final TextView sub;
+
+            VH(@NonNull View itemView) {
+                super(itemView);
+                title = itemView.findViewById(android.R.id.text1);
+                sub = itemView.findViewById(android.R.id.text2);
+            }
         }
     }
 }

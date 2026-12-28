@@ -5,26 +5,32 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ListView;
 import android.widget.PopupMenu;
-import android.widget.SimpleAdapter;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AlertDialog;
+import androidx.recyclerview.widget.DiffUtil;
+import androidx.recyclerview.widget.DividerItemDecoration;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.ListAdapter;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.zcshou.database.DataBaseRoute;
 import com.zcshou.database.RouteModel;
 import com.zcshou.database.RoutePoint;
+import com.zcshou.gogogo.databinding.ActivityRouteBinding;
+import com.zcshou.utils.AppExecutors;
 import com.zcshou.utils.GoUtils;
 import com.zcshou.utils.GpxUtils;
 import com.zcshou.utils.RouteUtils;
@@ -35,22 +41,19 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+import java.util.Objects;
 
 public class RouteActivity extends BaseActivity {
     public static final String EXTRA_ROUTE_POINTS_JSON = "EXTRA_ROUTE_POINTS_JSON";
     public static final String EXTRA_ROUTE_NAME = "EXTRA_ROUTE_NAME";
 
+    private ActivityRouteBinding mBinding;
     private DataBaseRoute mRouteDb;
-    private ListView mListView;
-    private TextView mEmptyView;
-    private Spinner mGroupSpinner;
+    private RouteAdapter mAdapter;
     private boolean mOnlyFav = false;
     private String mSelectedGroup = "";
-    private List<RouteModel> mRoutes = new ArrayList<>();
     private RouteModel mPendingExportRoute;
 
     private final ActivityResultLauncher<String[]> mImportGpxLauncher =
@@ -62,8 +65,8 @@ public class RouteActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(getResources().getColor(R.color.colorPrimary, this.getTheme()));
-        setContentView(R.layout.activity_route);
+        mBinding = ActivityRouteBinding.inflate(getLayoutInflater());
+        setContentView(mBinding.getRoot());
 
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
@@ -72,83 +75,23 @@ public class RouteActivity extends BaseActivity {
         }
 
         mRouteDb = new DataBaseRoute(getApplicationContext());
-        mListView = findViewById(R.id.route_list_view);
-        mEmptyView = findViewById(R.id.route_empty_text);
-        mGroupSpinner = findViewById(R.id.spinner_route_group);
+        mAdapter = new RouteAdapter();
+        mBinding.routeRecyclerView.setLayoutManager(new LinearLayoutManager(this));
+        mBinding.routeRecyclerView.addItemDecoration(new DividerItemDecoration(this, DividerItemDecoration.VERTICAL));
+        mBinding.routeRecyclerView.setAdapter(mAdapter);
 
-        Button btnAll = findViewById(R.id.btn_route_filter_all);
-        Button btnFav = findViewById(R.id.btn_route_filter_fav);
-        Button btnImport = findViewById(R.id.btn_import_gpx);
-
-        btnAll.setOnClickListener(v -> {
+        mBinding.btnRouteFilterAll.setOnClickListener(v -> {
             mOnlyFav = false;
-            refreshList();
+            refreshListAsync();
         });
-        btnFav.setOnClickListener(v -> {
+        mBinding.btnRouteFilterFav.setOnClickListener(v -> {
             mOnlyFav = true;
-            refreshList();
+            refreshListAsync();
         });
-        btnImport.setOnClickListener(v -> mImportGpxLauncher.launch(new String[]{"*/*"}));
+        mBinding.btnImportGpx.setOnClickListener(v -> mImportGpxLauncher.launch(new String[]{"*/*"}));
 
-        mListView.setOnItemClickListener((parent, view, position, id) -> {
-            if (position < 0 || position >= mRoutes.size()) return;
-            RouteModel route = mRoutes.get(position);
-            Intent result = new Intent();
-            result.putExtra(EXTRA_ROUTE_NAME, route.name);
-            result.putExtra(EXTRA_ROUTE_POINTS_JSON, DataBaseRoute.serializePoints(route.points));
-            setResult(RESULT_OK, result);
-            finish();
-        });
-
-        mListView.setOnItemLongClickListener((parent, view, position, id) -> {
-            if (position < 0 || position >= mRoutes.size()) return false;
-            RouteModel route = mRoutes.get(position);
-            PopupMenu menu = new PopupMenu(this, view);
-            menu.setGravity(Gravity.END | Gravity.BOTTOM);
-            menu.getMenu().add(route.pinned ? "取消置顶" : "置顶");
-            menu.getMenu().add(route.favorite ? "取消收藏" : "收藏");
-            menu.getMenu().add("设置分组");
-            menu.getMenu().add("重命名");
-            menu.getMenu().add("导出 GPX");
-            menu.getMenu().add("删除");
-            menu.setOnMenuItemClickListener(item -> {
-                String title = item.getTitle().toString();
-                switch (title) {
-                    case "置顶":
-                    case "取消置顶":
-                        mRouteDb.updateRouteMeta(route.id, route.name, route.favorite, !route.pinned, route.groupName);
-                        refreshList();
-                        return true;
-                    case "收藏":
-                    case "取消收藏":
-                        mRouteDb.updateRouteMeta(route.id, route.name, !route.favorite, route.pinned, route.groupName);
-                        refreshList();
-                        return true;
-                    case "设置分组":
-                        showGroupDialog(route);
-                        return true;
-                    case "重命名":
-                        showRenameDialog(route);
-                        return true;
-                    case "导出 GPX":
-                        mPendingExportRoute = route;
-                        mExportGpxLauncher.launch(route.name + ".gpx");
-                        return true;
-                    case "删除":
-                        mRouteDb.deleteRoute(route.id);
-                        refreshGroups();
-                        refreshList();
-                        return true;
-                    default:
-                        return false;
-                }
-            });
-            menu.show();
-            return true;
-        });
-
-        refreshGroups();
-        refreshList();
+        refreshGroupsAsync();
+        refreshListAsync();
     }
 
     @Override
@@ -166,57 +109,96 @@ public class RouteActivity extends BaseActivity {
         return super.onOptionsItemSelected(item);
     }
 
-    private void refreshGroups() {
-        List<String> groups = new ArrayList<>();
-        groups.add("全部分组");
-        groups.addAll(mRouteDb.queryGroups());
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, groups);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        mGroupSpinner.setAdapter(adapter);
-        mGroupSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                mSelectedGroup = pos == 0 ? "" : groups.get(pos);
-                refreshList();
-            }
+    private void refreshGroupsAsync() {
+        AppExecutors.diskIO(() -> {
+            List<String> groups = new ArrayList<>();
+            groups.add("全部分组");
+            groups.addAll(mRouteDb.queryGroups());
+            AppExecutors.mainThread(() -> {
+                ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, groups);
+                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                mBinding.spinnerRouteGroup.setAdapter(adapter);
+                mBinding.spinnerRouteGroup.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                        mSelectedGroup = pos == 0 ? "" : groups.get(pos);
+                        refreshListAsync();
+                    }
 
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
+                    @Override
+                    public void onNothingSelected(AdapterView<?> parent) {}
+                });
+            });
         });
     }
 
-    private void refreshList() {
-        mRoutes = mRouteDb.queryRoutes(mOnlyFav, mSelectedGroup);
-        if (mRoutes.isEmpty()) {
-            mEmptyView.setVisibility(View.VISIBLE);
-            mListView.setVisibility(View.GONE);
-            return;
-        }
-        mEmptyView.setVisibility(View.GONE);
-        mListView.setVisibility(View.VISIBLE);
+    private void refreshListAsync() {
+        boolean onlyFav = mOnlyFav;
+        String group = mSelectedGroup;
+        AppExecutors.diskIO(() -> {
+            List<RouteModel> routes = mRouteDb.queryRoutes(onlyFav, group);
+            AppExecutors.mainThread(() -> {
+                if (routes.isEmpty()) {
+                    mBinding.routeEmptyText.setVisibility(View.VISIBLE);
+                    mBinding.routeRecyclerView.setVisibility(View.GONE);
+                } else {
+                    mBinding.routeEmptyText.setVisibility(View.GONE);
+                    mBinding.routeRecyclerView.setVisibility(View.VISIBLE);
+                    mAdapter.submitList(routes);
+                }
+            });
+        });
+    }
 
-        List<Map<String, String>> rows = new ArrayList<>();
-        for (RouteModel r : mRoutes) {
-            Map<String, String> row = new HashMap<>();
-            StringBuilder prefix = new StringBuilder();
-            if (r.pinned) prefix.append("[置顶] ");
-            if (r.favorite) prefix.append("★ ");
-            if (r.groupName != null && !r.groupName.isEmpty()) prefix.append("[").append(r.groupName).append("] ");
-            row.put("title", prefix + r.name);
-            row.put("sub", String.format(Locale.US, "节点: %d  ·  距离: %.2f km  ·  %s",
-                    r.points.size(), r.totalDistance / 1000.0, GoUtils.timeStamp2Date(String.valueOf(r.timestamp))));
-            rows.add(row);
-        }
-
-        SimpleAdapter adapter = new SimpleAdapter(
-                this,
-                rows,
-                android.R.layout.simple_list_item_2,
-                new String[]{"title", "sub"},
-                new int[]{android.R.id.text1, android.R.id.text2}
-        );
-        mListView.setAdapter(adapter);
+    private void showRouteMenu(View anchor, RouteModel route) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.setGravity(Gravity.END | Gravity.BOTTOM);
+        menu.getMenu().add(route.pinned ? "取消置顶" : "置顶");
+        menu.getMenu().add(route.favorite ? "取消收藏" : "收藏");
+        menu.getMenu().add("设置分组");
+        menu.getMenu().add("重命名");
+        menu.getMenu().add("导出 GPX");
+        menu.getMenu().add("删除");
+        menu.setOnMenuItemClickListener(item -> {
+            switch (item.getTitle().toString()) {
+                case "置顶":
+                case "取消置顶":
+                    AppExecutors.diskIO(() -> {
+                        mRouteDb.updateRouteMeta(route.id, route.name, route.favorite, !route.pinned, route.groupName);
+                        AppExecutors.mainThread(this::refreshListAsync);
+                    });
+                    return true;
+                case "收藏":
+                case "取消收藏":
+                    AppExecutors.diskIO(() -> {
+                        mRouteDb.updateRouteMeta(route.id, route.name, !route.favorite, route.pinned, route.groupName);
+                        AppExecutors.mainThread(this::refreshListAsync);
+                    });
+                    return true;
+                case "设置分组":
+                    showGroupDialog(route);
+                    return true;
+                case "重命名":
+                    showRenameDialog(route);
+                    return true;
+                case "导出 GPX":
+                    mPendingExportRoute = route;
+                    mExportGpxLauncher.launch(route.name + ".gpx");
+                    return true;
+                case "删除":
+                    AppExecutors.diskIO(() -> {
+                        mRouteDb.deleteRoute(route.id);
+                        AppExecutors.mainThread(() -> {
+                            refreshGroupsAsync();
+                            refreshListAsync();
+                        });
+                    });
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        menu.show();
     }
 
     private void showRenameDialog(RouteModel route) {
@@ -229,8 +211,10 @@ public class RouteActivity extends BaseActivity {
                 .setPositiveButton("确定", (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (!name.isEmpty()) {
-                        mRouteDb.updateRouteMeta(route.id, name, route.favorite, route.pinned, route.groupName);
-                        refreshList();
+                        AppExecutors.diskIO(() -> {
+                            mRouteDb.updateRouteMeta(route.id, name, route.favorite, route.pinned, route.groupName);
+                            AppExecutors.mainThread(this::refreshListAsync);
+                        });
                     }
                 })
                 .setNegativeButton("取消", null)
@@ -246,9 +230,14 @@ public class RouteActivity extends BaseActivity {
                 .setTitle("设置路线分组")
                 .setView(input)
                 .setPositiveButton("确定", (d, w) -> {
-                    mRouteDb.updateRouteMeta(route.id, route.name, route.favorite, route.pinned, input.getText().toString().trim());
-                    refreshGroups();
-                    refreshList();
+                    String grp = input.getText().toString().trim();
+                    AppExecutors.diskIO(() -> {
+                        mRouteDb.updateRouteMeta(route.id, route.name, route.favorite, route.pinned, grp);
+                        AppExecutors.mainThread(() -> {
+                            refreshGroupsAsync();
+                            refreshListAsync();
+                        });
+                    });
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -256,42 +245,109 @@ public class RouteActivity extends BaseActivity {
 
     private void handleImportGpxUri(Uri uri) {
         if (uri == null) return;
-        try (InputStream is = getContentResolver().openInputStream(uri);
-             BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line).append('\n');
+        AppExecutors.diskIO(() -> {
+            try (InputStream is = getContentResolver().openInputStream(uri);
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+                List<RoutePoint> pts = GpxUtils.parseGpx(sb.toString());
+                if (pts.isEmpty()) {
+                    AppExecutors.mainThread(() -> GoUtils.DisplayToast(this, getString(R.string.gpx_import_error)));
+                    return;
+                }
+                double dist = RouteUtils.calculateTotalDistance(pts);
+                String name = "GPX路线 " + GoUtils.timeStamp2Date(String.valueOf(System.currentTimeMillis() / 1000L));
+                mRouteDb.insertRoute(name, pts, dist, "GPX");
+                AppExecutors.mainThread(() -> {
+                    GoUtils.DisplayToast(this, getString(R.string.gpx_import_ok) + " (" + pts.size() + "点)");
+                    refreshGroupsAsync();
+                    refreshListAsync();
+                });
+            } catch (Exception e) {
+                AppExecutors.mainThread(() -> GoUtils.DisplayToast(this, getString(R.string.gpx_import_error)));
             }
-            List<RoutePoint> pts = GpxUtils.parseGpx(sb.toString());
-            if (pts.isEmpty()) {
-                GoUtils.DisplayToast(this, getString(R.string.gpx_import_error));
-                return;
-            }
-            double dist = RouteUtils.calculateTotalDistance(pts);
-            String name = "GPX路线 " + GoUtils.timeStamp2Date(String.valueOf(System.currentTimeMillis() / 1000L));
-            mRouteDb.insertRoute(name, pts, dist, "GPX");
-            GoUtils.DisplayToast(this, getString(R.string.gpx_import_ok) + " (" + pts.size() + "点)");
-            refreshGroups();
-            refreshList();
-        } catch (Exception e) {
-            GoUtils.DisplayToast(this, getString(R.string.gpx_import_error));
-        }
+        });
     }
 
     private void handleExportGpxUri(Uri uri) {
         if (uri == null || mPendingExportRoute == null) return;
-        try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-            if (os != null) {
-                String gpx = GpxUtils.generateGpx(mPendingExportRoute.points, mPendingExportRoute.name);
-                os.write(gpx.getBytes(StandardCharsets.UTF_8));
-                os.flush();
-                GoUtils.DisplayToast(this, getString(R.string.gpx_export_ok));
+        RouteModel route = mPendingExportRoute;
+        mPendingExportRoute = null;
+        AppExecutors.diskIO(() -> {
+            try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                if (os != null) {
+                    String gpx = GpxUtils.generateGpx(route.points, route.name);
+                    os.write(gpx.getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                    AppExecutors.mainThread(() -> GoUtils.DisplayToast(this, getString(R.string.gpx_export_ok)));
+                }
+            } catch (Exception e) {
+                AppExecutors.mainThread(() -> GoUtils.DisplayToast(this, getString(R.string.gpx_export_error)));
             }
-        } catch (Exception e) {
-            GoUtils.DisplayToast(this, getString(R.string.gpx_export_error));
-        } finally {
-            mPendingExportRoute = null;
+        });
+    }
+
+    private class RouteAdapter extends ListAdapter<RouteModel, RouteAdapter.VH> {
+        RouteAdapter() {
+            super(new DiffUtil.ItemCallback<RouteModel>() {
+                @Override
+                public boolean areItemsTheSame(@NonNull RouteModel a, @NonNull RouteModel b) {
+                    return a.id == b.id;
+                }
+
+                @Override
+                public boolean areContentsTheSame(@NonNull RouteModel a, @NonNull RouteModel b) {
+                    return Objects.equals(a.name, b.name)
+                            && a.favorite == b.favorite
+                            && a.pinned == b.pinned
+                            && Objects.equals(a.groupName, b.groupName)
+                            && a.points.size() == b.points.size();
+                }
+            });
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View v = LayoutInflater.from(parent.getContext()).inflate(android.R.layout.simple_list_item_2, parent, false);
+            return new VH(v);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH holder, int position) {
+            RouteModel r = getItem(position);
+            StringBuilder prefix = new StringBuilder();
+            if (r.pinned) prefix.append("[置顶] ");
+            if (r.favorite) prefix.append("★ ");
+            if (r.groupName != null && !r.groupName.isEmpty()) prefix.append("[").append(r.groupName).append("] ");
+            holder.title.setText(prefix + r.name);
+            holder.sub.setText(String.format(Locale.US, "节点: %d  ·  距离: %.2f km  ·  %s",
+                    r.points.size(), r.totalDistance / 1000.0, GoUtils.timeStamp2Date(String.valueOf(r.timestamp))));
+            holder.itemView.setOnClickListener(v -> {
+                Intent result = new Intent();
+                result.putExtra(EXTRA_ROUTE_NAME, r.name);
+                result.putExtra(EXTRA_ROUTE_POINTS_JSON, DataBaseRoute.serializePoints(r.points));
+                setResult(RESULT_OK, result);
+                finish();
+            });
+            holder.itemView.setOnLongClickListener(v -> {
+                showRouteMenu(v, r);
+                return true;
+            });
+        }
+
+        class VH extends RecyclerView.ViewHolder {
+            final TextView title;
+            final TextView sub;
+
+            VH(@NonNull View itemView) {
+                super(itemView);
+                title = itemView.findViewById(android.R.id.text1);
+                sub = itemView.findViewById(android.R.id.text2);
+            }
         }
     }
 }

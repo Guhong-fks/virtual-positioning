@@ -19,6 +19,7 @@
             android:layout_height="match_parent">
 
             <include
+                android:id="@+id/main_map"
                 layout="@layout/main_map"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
@@ -34,11 +35,10 @@
                 app:cardCornerRadius="16dp"
                 app:cardElevation="10dp">
 
-                <ListView
-                    android:id="@+id/search_list_view"
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/search_recycler_view"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:dividerHeight="0.5dp"
                     android:maxHeight="280dp"
                     android:padding="4dp" />
             </com.google.android.material.card.MaterialCardView>

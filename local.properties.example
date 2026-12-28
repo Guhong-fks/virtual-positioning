@@ -1,0 +1,9 @@
+# Android SDK 路径（Windows 注意双反斜杠）
+sdk.dir=C\:\\Android
+
+# Release 签名配置（选填，可直接复用 Expo 导出的 .jks/.keystore 或自建签名文件）
+# 未配置时本地构建将自动回退至 debug 签名
+# KEYSTORE_FILE=D:/keys/lumiloc-release.jks
+# KEYSTORE_PASSWORD=your_store_password
+# KEY_ALIAS=your_key_alias
+# KEY_PASSWORD=your_key_password

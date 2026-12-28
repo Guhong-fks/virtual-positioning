@@ -21,9 +21,9 @@ import org.osmdroid.config.Configuration;
 import java.io.File;
 
 public class GoApplication extends Application {
-    public static final String APP_NAME = "GoGoGo";
+    public static final String APP_NAME = "LumiLoc";
     public static final String LOG_FILE_NAME = APP_NAME + ".log";
-    private static final long MAX_TIME = 1000 * 60 * 60 * 24 * 3; // 3 days
+    private static final long MAX_TIME = 1000L * 60 * 60 * 24 * 3; // 3 days
 
     @Override
     public void onCreate() {
@@ -34,11 +34,11 @@ public class GoApplication extends Application {
         AppCompatDelegate.setDefaultNightMode(
                 nightMode ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
 
-        initXlog();
+        initXlog(sp.getBoolean("setting_log_off", false));
 
         // 初始化免 Key 的 osmdroid 地图配置
         Configuration.getInstance().load(this, sp);
-        Configuration.getInstance().setUserAgentValue(getPackageName());
+        Configuration.getInstance().setUserAgentValue("LumiLoc/" + BuildConfig.VERSION_NAME);
         File osmdroidBase = getExternalFilesDir("osmdroid");
         if (osmdroidBase != null) {
             Configuration.getInstance().setOsmdroidBasePath(osmdroidBase);
@@ -46,17 +46,22 @@ public class GoApplication extends Application {
         }
     }
 
-    private void initXlog() {
+    private void initXlog(boolean logOff) {
+        LogConfiguration config = new LogConfiguration.Builder()
+                .logLevel(logOff ? LogLevel.NONE : LogLevel.ALL)
+                .tag(APP_NAME)
+                .enableThreadInfo()
+                .enableStackTrace(2)
+                .enableBorder()
+                .build();
+
+        if (logOff) {
+            XLog.init(config);
+            return;
+        }
+
         File logPath = getExternalFilesDir("Logs");
         if (logPath != null) {
-            LogConfiguration config = new LogConfiguration.Builder()
-                    .logLevel(LogLevel.ALL)
-                    .tag(APP_NAME)
-                    .enableThreadInfo()
-                    .enableStackTrace(2)
-                    .enableBorder()
-                    .build();
-
             Printer consolePrinter = new ConsolePrinter();
             Printer filePrinter = new FilePrinter
                     .Builder(logPath.getPath())
@@ -65,6 +70,8 @@ public class GoApplication extends Application {
                     .cleanStrategy(new FileLastModifiedCleanStrategy(MAX_TIME))
                     .build();
             XLog.init(config, consolePrinter, filePrinter);
+        } else {
+            XLog.init(config, new ConsolePrinter());
         }
     }
 }

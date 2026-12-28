@@ -47,51 +47,65 @@ public class ServiceGo extends Service {
     public static final double DEFAULT_ALT = 55.0D;
     public static final float DEFAULT_BEA = 0.0F;
 
-    private double mCurLat = DEFAULT_LAT;
-    private double mCurLng = DEFAULT_LNG;
-    private double mCurAlt = DEFAULT_ALT;
-    private float mCurBea = DEFAULT_BEA;
-    private double mSpeed = 0.0;
+    private static volatile boolean sIsRunning = false;
+
+    public static boolean isRunning() {
+        return sIsRunning;
+    }
+
+    private final Object mStateLock = new Object();
+    private volatile double mCurLat = DEFAULT_LAT;
+    private volatile double mCurLng = DEFAULT_LNG;
+    private volatile double mCurAlt = DEFAULT_ALT;
+    private volatile float mCurBea = DEFAULT_BEA;
+    private volatile double mSpeed = 0.0;
+
+    // Smooth mean-reverting random walk drift state (meters)
+    private double mDriftLatM = 0.0;
+    private double mDriftLngM = 0.0;
+    private double mDriftAltM = 0.0;
 
     // Configurable GPS / Location / Drift parameters
-    private long mUpdateIntervalMs = 500;
-    private float mAccuracy = 5.0f;
-    private float mVerticalAccuracy = 3.0f;
-    private float mSpeedAccuracy = 0.5f;
-    private float mBearingAccuracy = 5.0f;
-    private int mSatellites = 12;
-    private boolean mGpsProviderEnabled = true;
-    private boolean mNetworkProviderEnabled = true;
-    private boolean mFusedProviderEnabled = true;
-    private boolean mAccuracyJitterEnabled = true;
+    private volatile long mUpdateIntervalMs = 500;
+    private volatile float mAccuracy = 5.0f;
+    private volatile float mVerticalAccuracy = 3.0f;
+    private volatile float mSpeedAccuracy = 0.5f;
+    private volatile float mBearingAccuracy = 5.0f;
+    private volatile int mSatellites = 12;
+    private volatile boolean mGpsProviderEnabled = true;
+    private volatile boolean mNetworkProviderEnabled = true;
+    private volatile boolean mFusedProviderEnabled = true;
+    private volatile boolean mAccuracyJitterEnabled = true;
 
-    private boolean mRandomOffsetEnabled = false;
-    private double mLatMaxOffsetMeters = 3.0;
-    private double mLonMaxOffsetMeters = 3.0;
-    private double mAltRandomOffsetMeters = 1.5;
-    private double mSpeedJitterPercent = 10.0;
+    private volatile boolean mRandomOffsetEnabled = false;
+    private volatile double mLatMaxOffsetMeters = 3.0;
+    private volatile double mLonMaxOffsetMeters = 3.0;
+    private volatile double mAltRandomOffsetMeters = 1.5;
+    private volatile double mSpeedJitterPercent = 10.0;
 
-    // Route playback state
-    private final Object mRouteLock = new Object();
+    // Route playback state (guarded by mStateLock)
     private final List<RoutePoint> mRoutePoints = new ArrayList<>();
     private boolean mRoutePlaying = false;
+    private boolean mRoutePaused = false;
     private boolean mRouteLoop = false;
     private int mRouteSegIndex = 0;
     private double mRouteSegDist = 0.0;
     private double mRouteSpeed = 1.2;
+    private long mLastTickElapsedMs = 0L;
 
     private static final int HANDLER_MSG_ID = 0;
     private static final String SERVICE_GO_HANDLER_NAME = "ServiceGoLocation";
     private LocationManager mLocManager;
     private HandlerThread mLocHandlerThread;
     private Handler mLocHandler;
-    private boolean isStop = false;
+    private volatile boolean isStop = false;
 
     private static final int SERVICE_GO_NOTE_ID = 1;
     private static final String SERVICE_GO_NOTE_ACTION_JOYSTICK_SHOW = "ShowJoyStick";
     private static final String SERVICE_GO_NOTE_ACTION_JOYSTICK_HIDE = "HideJoyStick";
+    private static final String SERVICE_GO_NOTE_ACTION_STOP = "StopMockLocation";
     private static final String SERVICE_GO_NOTE_CHANNEL_ID = "SERVICE_GO_NOTE";
-    private static final String SERVICE_GO_NOTE_CHANNEL_NAME = "SERVICE_GO_NOTE";
+    private static final String SERVICE_GO_NOTE_CHANNEL_NAME = "LumiLoc Location Service";
     private NoteActionReceiver mActReceiver;
     private JoyStick mJoyStick;
     private SharedPreferences mPrefs;
@@ -99,7 +113,17 @@ public class ServiceGo extends Service {
     private final SharedPreferences.OnSharedPreferenceChangeListener mPrefListener =
             (sharedPreferences, key) -> {
                 loadPreferences();
-                reconfigureProviders();
+                // 仅当具体 Provider 开关变化时单独调整该 Provider，避免无关设置触发重建导致定位闪回
+                if ("setting_gps_enabled".equals(key)) {
+                    if (mGpsProviderEnabled) addTestProviderGPS();
+                    else removeTestProviderGPS();
+                } else if ("setting_network_enabled".equals(key)) {
+                    if (mNetworkProviderEnabled) addTestProviderNetwork();
+                    else removeTestProviderNetwork();
+                } else if ("setting_fused_enabled".equals(key)) {
+                    if (mFusedProviderEnabled) addTestProviderFused();
+                    else removeTestProviderFused();
+                }
             };
 
     private final ServiceGoBinder mBinder = new ServiceGoBinder();
@@ -118,13 +142,15 @@ public class ServiceGo extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        sIsRunning = true;
+        isStop = false;
 
         mPrefs = PreferenceManager.getDefaultSharedPreferences(this);
         mPrefs.registerOnSharedPreferenceChangeListener(mPrefListener);
         loadPreferences();
 
         mLocManager = (LocationManager) this.getSystemService(Context.LOCATION_SERVICE);
-        reconfigureProviders();
+        initAllProviders();
 
         initGoLocation();
         initNotification();
@@ -147,11 +173,13 @@ public class ServiceGo extends Service {
         mFusedProviderEnabled = mPrefs.getBoolean("setting_fused_enabled", true);
         mAccuracyJitterEnabled = mPrefs.getBoolean("setting_accuracy_jitter", true);
 
-        if (!mRoutePlaying) {
-            mCurBea = (float) parseDouble(mPrefs.getString("setting_bearing", "0.0"), 0.0);
-            mCurAlt = parseDouble(mPrefs.getString("setting_altitude", "55.0"), 55.0);
+        synchronized (mStateLock) {
+            if (!mRoutePlaying) {
+                mCurBea = normalizeBearing((float) parseDouble(mPrefs.getString("setting_bearing", "0.0"), 0.0));
+                mCurAlt = parseDouble(mPrefs.getString("setting_altitude", "55.0"), 55.0);
+            }
+            mRouteLoop = mPrefs.getBoolean("setting_route_loop", false);
         }
-        mRouteLoop = mPrefs.getBoolean("setting_route_loop", false);
 
         mRandomOffsetEnabled = mPrefs.getBoolean("setting_random_offset", false);
         mLatMaxOffsetMeters = Math.max(0.0, parseDouble(mPrefs.getString("setting_lat_max_offset", "3.0"), 3.0));
@@ -160,7 +188,7 @@ public class ServiceGo extends Service {
         mSpeedJitterPercent = Math.max(0.0, Math.min(50.0, parseDouble(mPrefs.getString("setting_speed_jitter", "10.0"), 10.0)));
     }
 
-    private void reconfigureProviders() {
+    private void initAllProviders() {
         if (mLocManager == null) return;
         removeTestProviderNetwork();
         if (mNetworkProviderEnabled) addTestProviderNetwork();
@@ -170,6 +198,10 @@ public class ServiceGo extends Service {
 
         removeTestProviderFused();
         if (mFusedProviderEnabled) addTestProviderFused();
+    }
+
+    private static float normalizeBearing(float deg) {
+        return ((deg % 360f) + 360f) % 360f;
     }
 
     private static double parseDouble(String raw, double fallback) {
@@ -193,22 +225,27 @@ public class ServiceGo extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         loadPreferences();
-        if (intent != null) {
-            mCurLng = intent.getDoubleExtra(MainActivity.LNG_MSG_ID, DEFAULT_LNG);
-            mCurLat = intent.getDoubleExtra(MainActivity.LAT_MSG_ID, DEFAULT_LAT);
-            mCurAlt = intent.getDoubleExtra(MainActivity.ALT_MSG_ID, mCurAlt);
+        if (intent != null && intent.hasExtra(MainActivity.LAT_MSG_ID) && intent.hasExtra(MainActivity.LNG_MSG_ID)) {
+            synchronized (mStateLock) {
+                mCurLng = intent.getDoubleExtra(MainActivity.LNG_MSG_ID, DEFAULT_LNG);
+                mCurLat = intent.getDoubleExtra(MainActivity.LAT_MSG_ID, DEFAULT_LAT);
+                mCurAlt = intent.getDoubleExtra(MainActivity.ALT_MSG_ID, mCurAlt);
+            }
         }
 
         if (mJoyStick != null) {
             mJoyStick.setCurrentPosition(mCurLng, mCurLat, mCurAlt);
         }
 
-        return super.onStartCommand(intent, flags, startId);
+        return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        sIsRunning = false;
         isStop = true;
+        mLocationListener = null;
+
         if (mPrefs != null) {
             mPrefs.unregisterOnSharedPreferenceChangeListener(mPrefListener);
         }
@@ -216,10 +253,11 @@ public class ServiceGo extends Service {
             mLocHandler.removeMessages(HANDLER_MSG_ID);
         }
         if (mLocHandlerThread != null) {
-            mLocHandlerThread.quit();
+            mLocHandlerThread.quitSafely();
         }
         if (mJoyStick != null) {
             mJoyStick.destroy();
+            mJoyStick = null;
         }
 
         removeTestProviderNetwork();
@@ -227,7 +265,9 @@ public class ServiceGo extends Service {
         removeTestProviderFused();
 
         if (mActReceiver != null) {
-            unregisterReceiver(mActReceiver);
+            try {
+                unregisterReceiver(mActReceiver);
+            } catch (Exception ignored) {}
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
 
@@ -239,6 +279,7 @@ public class ServiceGo extends Service {
         IntentFilter filter = new IntentFilter();
         filter.addAction(SERVICE_GO_NOTE_ACTION_JOYSTICK_SHOW);
         filter.addAction(SERVICE_GO_NOTE_ACTION_JOYSTICK_HIDE);
+        filter.addAction(SERVICE_GO_NOTE_ACTION_STOP);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(mActReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -246,7 +287,7 @@ public class ServiceGo extends Service {
         }
 
         NotificationChannel mChannel = new NotificationChannel(
-                SERVICE_GO_NOTE_CHANNEL_ID, SERVICE_GO_NOTE_CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT);
+                SERVICE_GO_NOTE_CHANNEL_ID, SERVICE_GO_NOTE_CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
         NotificationManager notificationManager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (notificationManager != null) {
             notificationManager.createNotificationChannel(mChannel);
@@ -254,12 +295,15 @@ public class ServiceGo extends Service {
 
         Intent clickIntent = new Intent(this, MainActivity.class);
         PendingIntent clickPI = PendingIntent.getActivity(this, 1, clickIntent, PendingIntent.FLAG_IMMUTABLE);
-        Intent showIntent = new Intent(SERVICE_GO_NOTE_ACTION_JOYSTICK_SHOW);
-        showIntent.setPackage(getPackageName());
+
+        Intent showIntent = new Intent(SERVICE_GO_NOTE_ACTION_JOYSTICK_SHOW).setPackage(getPackageName());
         PendingIntent showPendingPI = PendingIntent.getBroadcast(this, 0, showIntent, PendingIntent.FLAG_IMMUTABLE);
-        Intent hideIntent = new Intent(SERVICE_GO_NOTE_ACTION_JOYSTICK_HIDE);
-        hideIntent.setPackage(getPackageName());
-        PendingIntent hidePendingPI = PendingIntent.getBroadcast(this, 0, hideIntent, PendingIntent.FLAG_IMMUTABLE);
+
+        Intent hideIntent = new Intent(SERVICE_GO_NOTE_ACTION_JOYSTICK_HIDE).setPackage(getPackageName());
+        PendingIntent hidePendingPI = PendingIntent.getBroadcast(this, 2, hideIntent, PendingIntent.FLAG_IMMUTABLE);
+
+        Intent stopIntent = new Intent(SERVICE_GO_NOTE_ACTION_STOP).setPackage(getPackageName());
+        PendingIntent stopPendingPI = PendingIntent.getBroadcast(this, 3, stopIntent, PendingIntent.FLAG_IMMUTABLE);
 
         Notification notification = new NotificationCompat.Builder(this, SERVICE_GO_NOTE_CHANNEL_ID)
                 .setChannelId(SERVICE_GO_NOTE_CHANNEL_ID)
@@ -268,7 +312,9 @@ public class ServiceGo extends Service {
                 .setContentIntent(clickPI)
                 .addAction(new NotificationCompat.Action(null, getResources().getString(R.string.note_show), showPendingPI))
                 .addAction(new NotificationCompat.Action(null, getResources().getString(R.string.note_hide), hidePendingPI))
+                .addAction(new NotificationCompat.Action(null, getResources().getString(R.string.note_stop), stopPendingPI))
                 .setSmallIcon(R.mipmap.ic_launcher)
+                .setOngoing(true)
                 .build();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -283,25 +329,34 @@ public class ServiceGo extends Service {
         mJoyStick.setListener(new JoyStick.JoyStickClickListener() {
             @Override
             public void onMoveInfo(double speed, double disLng, double disLat, double angle) {
-                mSpeed = speed;
-                mRouteSpeed = speed;
-                mCurLng += disLng / (111.320 * Math.cos(Math.abs(mCurLat) * Math.PI / 180));
-                mCurLat += disLat / 110.574;
-                mCurBea = (float) angle;
+                synchronized (mStateLock) {
+                    mSpeed = speed;
+                    if (speed > 0.0) {
+                        mRouteSpeed = speed;
+                        mCurLng += disLng / (111.320 * Math.max(0.01, Math.cos(Math.toRadians(Math.abs(mCurLat)))));
+                        mCurLat += disLat / 110.574;
+                        mCurBea = normalizeBearing((float) angle);
+                    }
+                }
             }
 
             @Override
             public void onPositionInfo(double lng, double lat, double alt) {
-                mCurLng = lng;
-                mCurLat = lat;
-                mCurAlt = alt;
+                synchronized (mStateLock) {
+                    mRoutePlaying = false;
+                    mRoutePaused = false;
+                    mCurLng = lng;
+                    mCurLat = lat;
+                    mCurAlt = alt;
+                    mSpeed = 0.0;
+                }
             }
         });
         mJoyStick.show();
     }
 
-    private void stepRoutePlayback() {
-        synchronized (mRouteLock) {
+    private void stepRoutePlayback(double dtSec) {
+        synchronized (mStateLock) {
             if (!mRoutePlaying || mRoutePoints.size() < 2) {
                 return;
             }
@@ -311,8 +366,7 @@ public class ServiceGo extends Service {
                 jitterFactor = 1.0 + (ThreadLocalRandom.current().nextDouble() * 2.0 - 1.0) * ratio;
             }
             double effectiveSpeed = Math.max(0.2, mRouteSpeed * jitterFactor);
-            double dt = mUpdateIntervalMs / 1000.0;
-            double remain = effectiveSpeed * dt;
+            double remain = effectiveSpeed * dtSec;
             int segIdx = mRouteSegIndex;
             double segDist = mRouteSegDist;
 
@@ -347,6 +401,7 @@ public class ServiceGo extends Service {
                     mCurAlt = last.alt;
                     mSpeed = 0.0;
                     mRoutePlaying = false;
+                    mRoutePaused = false;
                     mRouteSegIndex = segIdx;
                     mRouteSegDist = 0.0;
                     return;
@@ -355,20 +410,63 @@ public class ServiceGo extends Service {
 
             RoutePoint a = mRoutePoints.get(segIdx);
             RoutePoint b = mRoutePoints.get(segIdx + 1);
+            double segLen = Math.max(0.01, RouteUtils.haversineDistance(a.lat, a.lng, b.lat, b.lng));
+            double segRatio = Math.min(1.0, Math.max(0.0, segDist / segLen));
             double bearing = RouteUtils.bearingBetween(a.lat, a.lng, b.lat, b.lng);
             double[] pos = RouteUtils.movePoint(a.lat, a.lng, segDist, bearing);
+
             mCurLat = pos[0];
             mCurLng = pos[1];
-            mCurAlt = a.alt;
-            mCurBea = (float) bearing;
+            // 沿当前路段线性插值海拔，模拟坡度变化
+            mCurAlt = a.alt + (b.alt - a.alt) * segRatio;
+            mCurBea = normalizeBearing((float) bearing);
             mSpeed = effectiveSpeed;
             mRouteSegIndex = segIdx;
             mRouteSegDist = segDist;
         }
     }
 
+    /**
+     * 平滑随机游走（带均值回归阻尼），避免每帧白噪声大幅横跳
+     */
+    private double[] getEffectiveCoords() {
+        double lat;
+        double lng;
+        double alt;
+        synchronized (mStateLock) {
+            lat = mCurLat;
+            lng = mCurLng;
+            alt = mCurAlt;
+        }
+
+        if (mRandomOffsetEnabled) {
+            ThreadLocalRandom rnd = ThreadLocalRandom.current();
+            double damping = 0.72;
+            double stepLat = (rnd.nextDouble() * 2.0 - 1.0) * mLatMaxOffsetMeters * 0.35;
+            double stepLng = (rnd.nextDouble() * 2.0 - 1.0) * mLonMaxOffsetMeters * 0.35;
+            double stepAlt = (rnd.nextDouble() * 2.0 - 1.0) * mAltRandomOffsetMeters * 0.35;
+
+            mDriftLatM = clamp(mDriftLatM * damping + stepLat, -mLatMaxOffsetMeters, mLatMaxOffsetMeters);
+            mDriftLngM = clamp(mDriftLngM * damping + stepLng, -mLonMaxOffsetMeters, mLonMaxOffsetMeters);
+            mDriftAltM = clamp(mDriftAltM * damping + stepAlt, -mAltRandomOffsetMeters, mAltRandomOffsetMeters);
+
+            lat += mDriftLatM / 110574.0;
+            lng += mDriftLngM / (111320.0 * Math.max(0.01, Math.cos(Math.toRadians(Math.abs(lat)))));
+            alt += mDriftAltM;
+        } else {
+            mDriftLatM = 0.0;
+            mDriftLngM = 0.0;
+            mDriftAltM = 0.0;
+        }
+        return new double[]{lat, lng, alt};
+    }
+
+    private static double clamp(double val, double min, double max) {
+        return Math.max(min, Math.min(max, val));
+    }
+
     private double computeRouteProgress() {
-        synchronized (mRouteLock) {
+        synchronized (mStateLock) {
             if (mRoutePoints.size() < 2) return 0.0;
             double total = 0.0;
             double covered = 0.0;
@@ -393,27 +491,15 @@ public class ServiceGo extends Service {
         if (listener != null) {
             double progress = computeRouteProgress();
             boolean playing;
-            synchronized (mRouteLock) {
+            float bea;
+            double spd;
+            synchronized (mStateLock) {
                 playing = mRoutePlaying;
+                bea = mCurBea;
+                spd = mSpeed;
             }
-            listener.onLocationUpdated(lat, lng, alt, mCurBea, mSpeed, progress, playing);
+            listener.onLocationUpdated(lat, lng, alt, bea, spd, progress, playing);
         }
-    }
-
-    private double[] getEffectiveCoords() {
-        double lat = mCurLat;
-        double lng = mCurLng;
-        double alt = mCurAlt;
-        if (mRandomOffsetEnabled) {
-            ThreadLocalRandom rnd = ThreadLocalRandom.current();
-            double latDeltaM = (rnd.nextDouble() * 2.0 - 1.0) * mLatMaxOffsetMeters;
-            double lonDeltaM = (rnd.nextDouble() * 2.0 - 1.0) * mLonMaxOffsetMeters;
-            double altDeltaM = (rnd.nextDouble() * 2.0 - 1.0) * mAltRandomOffsetMeters;
-            lat += latDeltaM / 110574.0;
-            lng += lonDeltaM / (111320.0 * Math.max(0.01, Math.cos(Math.toRadians(Math.abs(lat)))));
-            alt += altDeltaM;
-        }
-        return new double[]{lat, lng, alt};
     }
 
     private float getEffectiveAccuracy(float baseAcc) {
@@ -448,34 +534,37 @@ public class ServiceGo extends Service {
     }
 
     private void initGoLocation() {
+        mLastTickElapsedMs = SystemClock.elapsedRealtime();
         mLocHandlerThread = new HandlerThread(SERVICE_GO_HANDLER_NAME, Process.THREAD_PRIORITY_FOREGROUND);
         mLocHandlerThread.start();
         mLocHandler = new Handler(mLocHandlerThread.getLooper()) {
             @Override
             public void handleMessage(@NonNull Message msg) {
-                try {
-                    Thread.sleep(mUpdateIntervalMs);
-                    if (!isStop) {
-                        stepRoutePlayback();
-                        double[] eff = getEffectiveCoords();
-                        if (mNetworkProviderEnabled) {
-                            pushProviderLocation(LocationManager.NETWORK_PROVIDER, eff[0], eff[1], eff[2],
-                                    getEffectiveAccuracy(Math.max(mAccuracy, 10.0f)));
-                        }
-                        if (mGpsProviderEnabled) {
-                            pushProviderLocation(LocationManager.GPS_PROVIDER, eff[0], eff[1], eff[2],
-                                    getEffectiveAccuracy(mAccuracy));
-                        }
-                        if (mFusedProviderEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            pushProviderLocation(LocationManager.FUSED_PROVIDER, eff[0], eff[1], eff[2],
-                                    getEffectiveAccuracy(mAccuracy));
-                        }
-                        notifyLocationListener(eff[0], eff[1], eff[2]);
-                        sendEmptyMessage(HANDLER_MSG_ID);
-                    }
-                } catch (InterruptedException e) {
-                    XLog.e("SERVICEGO: ERROR - handleMessage");
-                    Thread.currentThread().interrupt();
+                if (isStop) return;
+
+                long now = SystemClock.elapsedRealtime();
+                double dtSec = mLastTickElapsedMs > 0L ? (now - mLastTickElapsedMs) / 1000.0 : (mUpdateIntervalMs / 1000.0);
+                dtSec = clamp(dtSec, 0.05, 2.0);
+                mLastTickElapsedMs = now;
+
+                stepRoutePlayback(dtSec);
+                double[] eff = getEffectiveCoords();
+                if (mNetworkProviderEnabled) {
+                    pushProviderLocation(LocationManager.NETWORK_PROVIDER, eff[0], eff[1], eff[2],
+                            getEffectiveAccuracy(Math.max(mAccuracy, 10.0f)));
+                }
+                if (mGpsProviderEnabled) {
+                    pushProviderLocation(LocationManager.GPS_PROVIDER, eff[0], eff[1], eff[2],
+                            getEffectiveAccuracy(mAccuracy));
+                }
+                if (mFusedProviderEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    pushProviderLocation(LocationManager.FUSED_PROVIDER, eff[0], eff[1], eff[2],
+                            getEffectiveAccuracy(mAccuracy));
+                }
+                notifyLocationListener(eff[0], eff[1], eff[2]);
+
+                if (!isStop) {
+                    sendEmptyMessageDelayed(HANDLER_MSG_ID, mUpdateIntervalMs);
                 }
             }
         };
@@ -569,11 +658,15 @@ public class ServiceGo extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
-            if (action != null && mJoyStick != null) {
-                if (action.equals(SERVICE_GO_NOTE_ACTION_JOYSTICK_SHOW)) {
+            if (action == null) return;
+            if (SERVICE_GO_NOTE_ACTION_STOP.equals(action)) {
+                stopSelf();
+                return;
+            }
+            if (mJoyStick != null) {
+                if (SERVICE_GO_NOTE_ACTION_JOYSTICK_SHOW.equals(action)) {
                     mJoyStick.show();
-                }
-                if (action.equals(SERVICE_GO_NOTE_ACTION_JOYSTICK_HIDE)) {
+                } else if (SERVICE_GO_NOTE_ACTION_JOYSTICK_HIDE.equals(action)) {
                     mJoyStick.hide();
                 }
             }
@@ -589,20 +682,25 @@ public class ServiceGo extends Service {
         }
 
         public double[] getCurrentLocation() {
-            return new double[]{mCurLat, mCurLng, mCurAlt, mCurBea, mSpeed};
+            synchronized (mStateLock) {
+                return new double[]{mCurLat, mCurLng, mCurAlt, mCurBea, mSpeed};
+            }
         }
 
         public void setPosition(double lng, double lat, double alt) {
             loadPreferences();
-            synchronized (mRouteLock) {
+            synchronized (mStateLock) {
                 mRoutePlaying = false;
+                mRoutePaused = false;
+                mCurLng = lng;
+                mCurLat = lat;
+                mCurAlt = alt;
+                mSpeed = 0.0;
             }
-            mLocHandler.removeMessages(HANDLER_MSG_ID);
-            mCurLng = lng;
-            mCurLat = lat;
-            mCurAlt = alt;
-            mSpeed = 0.0;
-            mLocHandler.sendEmptyMessage(HANDLER_MSG_ID);
+            if (mLocHandler != null) {
+                mLocHandler.removeMessages(HANDLER_MSG_ID);
+                mLocHandler.sendEmptyMessage(HANDLER_MSG_ID);
+            }
             if (mJoyStick != null) {
                 mJoyStick.setCurrentPosition(mCurLng, mCurLat, mCurAlt);
             }
@@ -611,7 +709,7 @@ public class ServiceGo extends Service {
         public void startRoute(List<RoutePoint> points, double speedMps, boolean loop) {
             if (points == null || points.size() < 2) return;
             loadPreferences();
-            synchronized (mRouteLock) {
+            synchronized (mStateLock) {
                 mRoutePoints.clear();
                 mRoutePoints.addAll(points);
                 mRouteSegIndex = 0;
@@ -619,6 +717,8 @@ public class ServiceGo extends Service {
                 mRouteSpeed = Math.max(0.2, speedMps);
                 mRouteLoop = loop;
                 mRoutePlaying = true;
+                mRoutePaused = false;
+                mLastTickElapsedMs = SystemClock.elapsedRealtime();
                 RoutePoint start = points.get(0);
                 mCurLat = start.lat;
                 mCurLng = start.lng;
@@ -630,36 +730,56 @@ public class ServiceGo extends Service {
         }
 
         public void setRouteSpeed(double speedMps) {
-            synchronized (mRouteLock) {
+            synchronized (mStateLock) {
                 mRouteSpeed = Math.max(0.2, speedMps);
             }
         }
 
         public void pauseRoute() {
-            synchronized (mRouteLock) {
-                mRoutePlaying = false;
+            synchronized (mStateLock) {
+                if (mRoutePlaying) {
+                    mRoutePlaying = false;
+                    mRoutePaused = true;
+                    mSpeed = 0.0;
+                }
             }
         }
 
         public void resumeRoute() {
-            synchronized (mRouteLock) {
-                if (mRoutePoints.size() >= 2) {
+            synchronized (mStateLock) {
+                if (mRoutePoints.size() >= 2 && mRouteSegIndex < mRoutePoints.size() - 1) {
+                    mLastTickElapsedMs = SystemClock.elapsedRealtime();
                     mRoutePlaying = true;
+                    mRoutePaused = false;
                 }
             }
         }
 
         public void stopRoute() {
-            synchronized (mRouteLock) {
+            synchronized (mStateLock) {
                 mRoutePlaying = false;
+                mRoutePaused = false;
                 mRouteSegIndex = 0;
                 mRouteSegDist = 0.0;
+                mSpeed = 0.0;
             }
         }
 
         public boolean isRoutePlaying() {
-            synchronized (mRouteLock) {
+            synchronized (mStateLock) {
                 return mRoutePlaying;
+            }
+        }
+
+        public boolean isRoutePaused() {
+            synchronized (mStateLock) {
+                return mRoutePaused;
+            }
+        }
+
+        public boolean hasActiveRoute() {
+            synchronized (mStateLock) {
+                return mRoutePoints.size() >= 2 && (mRoutePlaying || mRoutePaused);
             }
         }
     }

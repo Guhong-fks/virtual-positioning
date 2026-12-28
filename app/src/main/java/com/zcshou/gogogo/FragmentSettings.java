@@ -84,6 +84,19 @@ public class FragmentSettings extends PreferenceFragmentCompat {
         setupDecimalPref("setting_bearing_accuracy", "°");
         setupDecimalPref("setting_history_expiration", "天");
 
+        EditTextPreference pfAmapKey = findPreference("setting_amap_web_key");
+        if (pfAmapKey != null) {
+            pfAmapKey.setSummaryProvider((Preference.SummaryProvider<EditTextPreference>) pref -> {
+                String k = pref.getText();
+                if (k == null || k.trim().isEmpty()) {
+                    return "未配置（使用免费 Nominatim 搜索与 OSRM 路网）";
+                }
+                String trimmed = k.trim();
+                if (trimmed.length() <= 8) return "已配置 (****)";
+                return "已配置 (" + trimmed.substring(0, 4) + "****" + trimmed.substring(trimmed.length() - 4) + ")";
+            });
+        }
+
         SwitchPreferenceCompat pNightMode = findPreference("setting_night_mode");
         if (pNightMode != null) {
             pNightMode.setOnPreferenceChangeListener((preference, newValue) -> {

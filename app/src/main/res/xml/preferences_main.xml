@@ -191,6 +191,13 @@
         app:title="@string/setting_group_log"
         app:iconSpaceReserved="false">
 
+        <EditTextPreference
+            app:key="setting_amap_web_key"
+            app:title="高德 Web 服务 API Key（选填）"
+            app:dialogTitle="高德 Web 服务 Key（非 Android Key）"
+            app:dialogMessage="选填，填后解锁国内高精度中文搜索、选点地址解析与真实道路规划（不绑定包名与签名）"
+            app:iconSpaceReserved="false"/>
+
         <SwitchPreferenceCompat
             app:key="setting_night_mode"
             app:title="@string/setting_night_mode"

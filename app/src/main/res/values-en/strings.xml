@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">LumiLoc</string>
+    <string name="app_settings">Settings</string>
+    <string name="app_history">History &amp; Favorites</string>
+    <string name="app_routes">Routes</string>
+    <string name="app_service_tips">LumiLoc mock location service is running</string>
+    <string name="tab_single_location">Location</string>
+    <string name="tab_route_mode">Route</string>
+    <string name="tab_settings">Settings</string>
+    <string name="note_show">Show Joystick</string>
+    <string name="note_hide">Hide Joystick</string>
+    <string name="note_stop">Stop</string>
+    <string name="gpx_import_ok">GPX imported</string>
+    <string name="gpx_import_error">Failed to parse GPX</string>
+    <string name="gpx_export_ok">GPX exported</string>
+    <string name="gpx_export_error">Failed to export GPX</string>
+</resources>

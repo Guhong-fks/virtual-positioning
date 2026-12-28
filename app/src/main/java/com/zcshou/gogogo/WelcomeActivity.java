@@ -31,13 +31,13 @@ import com.zcshou.utils.GoUtils;
 import java.util.ArrayList;
 
 public class WelcomeActivity extends AppCompatActivity {
-    private static SharedPreferences preferences;
+    private SharedPreferences preferences;
     private static final String KEY_ACCEPT_AGREEMENT = "KEY_ACCEPT_AGREEMENT";
     private static final String KEY_ACCEPT_PRIVACY = "KEY_ACCEPT_PRIVACY";
 
-    private static boolean isPermission = false;
+    private boolean isPermission = false;
     private static final int SDK_PERMISSION_REQUEST = 127;
-    private static final ArrayList<String> ReqPermissions = new ArrayList<>();
+    private final ArrayList<String> reqPermissions = new ArrayList<>();
 
     private CheckBox checkBox;
     private Boolean mAgreement;
@@ -81,9 +81,14 @@ public class WelcomeActivity extends AppCompatActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         if (requestCode == SDK_PERMISSION_REQUEST) {
-            for (int i = 0; i < ReqPermissions.size(); i++) {
-                if (grantResults[i] != PackageManager.PERMISSION_GRANTED) {
+            if (grantResults.length == 0) {
+                super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                return;
+            }
+            for (int grantResult : grantResults) {
+                if (grantResult != PackageManager.PERMISSION_GRANTED) {
                     GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_permission));
+                    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
                     return;
                 }
             }
@@ -93,41 +98,31 @@ public class WelcomeActivity extends AppCompatActivity {
     }
 
     private void checkDefaultPermissions() {
-        ReqPermissions.clear();
-        // 定位精确位置
+        reqPermissions.clear();
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            ReqPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            reqPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
         }
 
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            ReqPermissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            reqPermissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                ReqPermissions.add(Manifest.permission.POST_NOTIFICATIONS);
-            }
-        } else {
-            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                ReqPermissions.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                reqPermissions.add(Manifest.permission.POST_NOTIFICATIONS);
             }
         }
 
-        if (ReqPermissions.isEmpty()) {
+        if (reqPermissions.isEmpty()) {
             isPermission = true;
         } else {
-            requestPermissions(ReqPermissions.toArray(new String[0]), SDK_PERMISSION_REQUEST);
+            requestPermissions(reqPermissions.toArray(new String[0]), SDK_PERMISSION_REQUEST);
         }
     }
 
     private void startMainActivity() {
         if (!checkBox.isChecked()) {
             GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_agreement));
-            return;
-        }
-
-        if (!GoUtils.isNetworkAvailable(this)) {
-            GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_network));
             return;
         }
 

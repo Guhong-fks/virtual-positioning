@@ -48,7 +48,7 @@ import java.util.List;
 import java.util.Map;
 
 public class JoyStick extends View {
-    private static final int DivGo = 1000;    /* 移动的时间间隔，单位 ms */
+    private static final int DivGo = 300;    /* 移动的时间间隔，单位 ms */
     private static final int WINDOW_TYPE_JOYSTICK = 0;
     private static final int WINDOW_TYPE_MAP = 1;
     private static final int WINDOW_TYPE_HISTORY = 2;
@@ -79,7 +79,8 @@ public class JoyStick extends View {
     private final SharedPreferences sharedPreferences;
     /* 历史记录悬浮窗相关 */
     private FrameLayout mHistoryLayout;
-    private final List<Map<String, Object>> mAllRecord = new ArrayList<> ();
+    private final List<Map<String, Object>> mAllRecord = new ArrayList<>();
+    private List<Map<String, Object>> mDisplayedRecord = new ArrayList<>();
     private TextView noRecordText;
     private ListView mRecordListView;
     /* 地图悬浮窗相关 */
@@ -177,6 +178,8 @@ public class JoyStick extends View {
                 if (mJoystickLayout.getParent() != null) {
                     mWindowManager.removeView(mJoystickLayout);
                 }
+                fetchAllRecord();
+                showHistory(mAllRecord);
                 if (mHistoryLayout.getParent() == null) {
                     mWindowManager.addView(mHistoryLayout, mWindowParamCurrent);
                 }
@@ -210,6 +213,12 @@ public class JoyStick extends View {
     }
 
     public void destroy() {
+        if (mTimer != null) {
+            mTimer.cancel();
+            mTimer.setListener(null);
+        }
+        mListener = null;
+
         if (mMapLayout.getParent() != null) {
             mWindowManager.removeViewImmediate(mMapLayout);
         }
@@ -258,10 +267,13 @@ public class JoyStick extends View {
 
             @Override
             public void onFinish() {
-                // 注意：这里的 x y 与 圆中角度的对应问题（以 X 轴正向为 0 度）且转换为 km
-                disLng = mSpeed * (double)(DivGo / 1000) * mR * Math.cos(mAngle * 2 * Math.PI / 360) / 1000;// 注意安卓中的三角函数使用的是弧度
-                disLat = mSpeed * (double)(DivGo / 1000) * mR * Math.sin(mAngle * 2 * Math.PI / 360) / 1000;// 注意安卓中的三角函数使用的是弧度
-                mListener.onMoveInfo(mSpeed, disLng, disLat, 90.0F-mAngle);
+                double dtSec = DivGo / 1000.0;
+                disLng = mSpeed * dtSec * mR * Math.cos(Math.toRadians(mAngle)) / 1000.0;
+                disLat = mSpeed * dtSec * mR * Math.sin(Math.toRadians(mAngle)) / 1000.0;
+                float bearing = ((90.0F - (float) mAngle) % 360.0F + 360.0F) % 360.0F;
+                if (mListener != null) {
+                    mListener.onMoveInfo(mSpeed, disLng, disLat, bearing);
+                }
                 mTimer.start();
             }
         });
@@ -382,6 +394,10 @@ public class JoyStick extends View {
         if (r <= 0) {
             mTimer.cancel();
             isMove = false;
+            if (mListener != null) {
+                float bearing = ((90.0F - (float) mAngle) % 360.0F + 360.0F) % 360.0F;
+                mListener.onMoveInfo(0.0, 0.0, 0.0, bearing);
+            }
         } else {
             mAngle = angle;
             mR = r;
@@ -393,10 +409,13 @@ public class JoyStick extends View {
             } else {
                 mTimer.cancel();
                 isMove = false;
-                // 注意：这里的 x y 与 圆中角度的对应问题（以 X 轴正向为 0 度）且转换为 km
-                disLng = mSpeed * (double)(DivGo / 1000) * mR * Math.cos(mAngle * 2 * Math.PI / 360) / 1000;// 注意安卓中的三角函数使用的是弧度
-                disLat = mSpeed * (double)(DivGo / 1000) * mR * Math.sin(mAngle * 2 * Math.PI / 360) / 1000;// 注意安卓中的三角函数使用的是弧度
-                mListener.onMoveInfo(mSpeed, disLng, disLat, 90.0F-mAngle);
+                double dtSec = DivGo / 1000.0;
+                disLng = mSpeed * dtSec * mR * Math.cos(Math.toRadians(mAngle)) / 1000.0;
+                disLat = mSpeed * dtSec * mR * Math.sin(Math.toRadians(mAngle)) / 1000.0;
+                float bearing = ((90.0F - (float) mAngle) % 360.0F + 360.0F) % 360.0F;
+                if (mListener != null) {
+                    mListener.onMoveInfo(mSpeed, disLng, disLat, bearing);
+                }
             }
         }
     }
@@ -611,7 +630,6 @@ public class JoyStick extends View {
         noRecordText = mHistoryLayout.findViewById(R.id.joystick_his_record_no_textview);
         mRecordListView = mHistoryLayout.findViewById(R.id.joystick_his_record_list_view);
         mRecordListView.setOnItemClickListener((adapterView, view, i, l) -> {
-            // 关闭时清除焦点
             mWindowParamCurrent.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
@@ -621,17 +639,19 @@ public class JoyStick extends View {
             mSearchView.onActionViewCollapsed();
             tips.setVisibility(VISIBLE);
 
-            // wgs84坐标
-            String wgs84LatLng = (String) ((TextView) view.findViewById(R.id.WGSLatLngText)).getText();
-            wgs84LatLng = wgs84LatLng.substring(wgs84LatLng.indexOf('[') + 1, wgs84LatLng.indexOf(']'));
-            String[] wgs84latLngStr = wgs84LatLng.split(" ");
-            String wgs84Longitude = wgs84latLngStr[0].substring(wgs84latLngStr[0].indexOf(':') + 1);
-            String wgs84Latitude = wgs84latLngStr[1].substring(wgs84latLngStr[1].indexOf(':') + 1);
+            if (i < 0 || i >= mDisplayedRecord.size()) return;
+            Map<String, Object> rec = mDisplayedRecord.get(i);
+            Object lngObj = rec.get(HistoryActivity.KEY_WGS_LNG);
+            Object latObj = rec.get(HistoryActivity.KEY_WGS_LAT);
+            if (!(lngObj instanceof Double) || !(latObj instanceof Double)) return;
+            double wgsLng = (Double) lngObj;
+            double wgsLat = (Double) latObj;
 
-            mListener.onPositionInfo(Double.parseDouble(wgs84Longitude), Double.parseDouble(wgs84Latitude), mAltitude);
+            if (mListener != null) {
+                mListener.onPositionInfo(wgsLng, wgsLat, mAltitude);
+            }
 
-            // 注意这里在选择位置之后需要刷新地图
-            double[] gcj = MapUtils.wgs2gcj(Double.parseDouble(wgs84Longitude), Double.parseDouble(wgs84Latitude));
+            double[] gcj = MapUtils.wgs2gcj(wgsLng, wgsLat);
             mCurMapLngLat = new GeoPoint(gcj[1], gcj[0]);
 
             GoUtils.DisplayToast(mContext, getResources().getString(R.string.app_location_ok));
@@ -658,49 +678,49 @@ public class JoyStick extends View {
     }
 
     private void fetchAllRecord() {
-        SQLiteDatabase mHistoryLocationDB;
-
+        mAllRecord.clear();
+        SQLiteDatabase mHistoryLocationDB = null;
         try {
             DataBaseHistoryLocation hisLocDBHelper = new DataBaseHistoryLocation(mContext.getApplicationContext());
-            mHistoryLocationDB = hisLocDBHelper.getWritableDatabase();
+            mHistoryLocationDB = hisLocDBHelper.getReadableDatabase();
 
-            Cursor cursor = mHistoryLocationDB.query(DataBaseHistoryLocation.TABLE_NAME, null,
-                    DataBaseHistoryLocation.DB_COLUMN_ID + " > ?", new String[] {"0"},
-                    null, null, DataBaseHistoryLocation.DB_COLUMN_TIMESTAMP + " DESC", null);
-
-            while (cursor.moveToNext()) {
-                Map<String, Object> item = new HashMap<>();
-                int ID = cursor.getInt(0);
-                String Location = cursor.getString(1);
-                String Longitude = cursor.getString(2);
-                String Latitude = cursor.getString(3);
-                long TimeStamp = cursor.getInt(4);
-                String BD09Longitude = cursor.getString(5);
-                String BD09Latitude = cursor.getString(6);
-                Log.d("TB", ID + "\t" + Location + "\t" + Longitude + "\t" + Latitude + "\t" + TimeStamp + "\t" + BD09Longitude + "\t" + BD09Latitude);
-                BigDecimal bigDecimalLongitude = BigDecimal.valueOf(Double.parseDouble(Longitude));
-                BigDecimal bigDecimalLatitude = BigDecimal.valueOf(Double.parseDouble(Latitude));
-                BigDecimal bigDecimalBDLongitude = BigDecimal.valueOf(Double.parseDouble(BD09Longitude));
-                BigDecimal bigDecimalBDLatitude = BigDecimal.valueOf(Double.parseDouble(BD09Latitude));
-                double doubleLongitude = bigDecimalLongitude.setScale(11, RoundingMode.HALF_UP).doubleValue();
-                double doubleLatitude = bigDecimalLatitude.setScale(11, RoundingMode.HALF_UP).doubleValue();
-                double doubleBDLongitude = bigDecimalBDLongitude.setScale(11, RoundingMode.HALF_UP).doubleValue();
-                double doubleBDLatitude = bigDecimalBDLatitude.setScale(11, RoundingMode.HALF_UP).doubleValue();
-                item.put(HistoryActivity.KEY_ID, Integer.toString(ID));
-                item.put(HistoryActivity.KEY_LOCATION, Location);
-                item.put(HistoryActivity.KEY_TIME, GoUtils.timeStamp2Date(Long.toString(TimeStamp)));
-                item.put(HistoryActivity.KEY_LNG_LAT_WGS, "[经度:" + doubleLongitude + " 纬度:" + doubleLatitude + "]");
-                item.put(HistoryActivity.KEY_LNG_LAT_CUSTOM, "[经度:" + doubleBDLongitude + " 纬度:" + doubleBDLatitude + "]");
-                mAllRecord.add(item);
+            try (Cursor cursor = mHistoryLocationDB.query(DataBaseHistoryLocation.TABLE_NAME, null,
+                    DataBaseHistoryLocation.DB_COLUMN_ID + " > ?", new String[]{"0"},
+                    null, null,
+                    DataBaseHistoryLocation.DB_COLUMN_PINNED + " DESC, " + DataBaseHistoryLocation.DB_COLUMN_TIMESTAMP + " DESC",
+                    null)) {
+                while (cursor.moveToNext()) {
+                    Map<String, Object> item = new HashMap<>();
+                    int ID = cursor.getInt(0);
+                    String Location = cursor.getString(1);
+                    String Longitude = cursor.getString(2);
+                    String Latitude = cursor.getString(3);
+                    long TimeStamp = cursor.getLong(4);
+                    String BD09Longitude = cursor.getString(5);
+                    String BD09Latitude = cursor.getString(6);
+                    double doubleLongitude = BigDecimal.valueOf(Double.parseDouble(Longitude)).setScale(11, RoundingMode.HALF_UP).doubleValue();
+                    double doubleLatitude = BigDecimal.valueOf(Double.parseDouble(Latitude)).setScale(11, RoundingMode.HALF_UP).doubleValue();
+                    double doubleBDLongitude = BigDecimal.valueOf(Double.parseDouble(BD09Longitude)).setScale(11, RoundingMode.HALF_UP).doubleValue();
+                    double doubleBDLatitude = BigDecimal.valueOf(Double.parseDouble(BD09Latitude)).setScale(11, RoundingMode.HALF_UP).doubleValue();
+                    item.put(HistoryActivity.KEY_ID, Integer.toString(ID));
+                    item.put(HistoryActivity.KEY_LOCATION, Location);
+                    item.put(HistoryActivity.KEY_TIME, GoUtils.timeStamp2Date(Long.toString(TimeStamp)));
+                    item.put(HistoryActivity.KEY_LNG_LAT_WGS, "[经度:" + doubleLongitude + " 纬度:" + doubleLatitude + "]");
+                    item.put(HistoryActivity.KEY_LNG_LAT_CUSTOM, "[经度:" + doubleBDLongitude + " 纬度:" + doubleBDLatitude + "]");
+                    item.put(HistoryActivity.KEY_WGS_LNG, doubleLongitude);
+                    item.put(HistoryActivity.KEY_WGS_LAT, doubleLatitude);
+                    mAllRecord.add(item);
+                }
             }
-            cursor.close();
-            mHistoryLocationDB.close();
         } catch (Exception e) {
             Log.e("JOYSTICK", "ERROR - fetchAllRecord");
+        } finally {
+            if (mHistoryLocationDB != null) mHistoryLocationDB.close();
         }
     }
 
     private void showHistory(List<Map<String, Object>> list) {
+        mDisplayedRecord = list;
         if (list.size() == 0) {
             mRecordListView.setVisibility(View.GONE);
             noRecordText.setVisibility(View.VISIBLE);

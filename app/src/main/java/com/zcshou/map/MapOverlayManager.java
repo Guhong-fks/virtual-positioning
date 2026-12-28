@@ -1,0 +1,210 @@
+package com.zcshou.map;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Paint;
+
+import androidx.core.content.ContextCompat;
+
+import com.zcshou.database.RoutePoint;
+import com.zcshou.gogogo.R;
+import com.zcshou.utils.MapMarkerFactory;
+import com.zcshou.utils.MapTileSources;
+import com.zcshou.utils.MapUtils;
+
+import org.osmdroid.util.GeoPoint;
+import org.osmdroid.views.MapView;
+import org.osmdroid.views.overlay.Marker;
+import org.osmdroid.views.overlay.Polyline;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 统一管理地图标点（单点图钉、路线编号节点、长按拖拽微调、点击删除、折线与实时移动标点）
+ */
+public class MapOverlayManager {
+    public interface RouteNodeInteractionListener {
+        void onNodeMoved(int index, double newWgsLat, double newWgsLng);
+        void onNodeClicked(int index);
+    }
+
+    private final Context mContext;
+    private final MapView mMapView;
+    private int mLayerIndex = MapTileSources.LAYER_GAODE_NORMAL;
+
+    private Marker mSelectedMarker;
+    private Marker mLivePositionMarker;
+    private final List<Marker> mRouteMarkers = new ArrayList<>();
+    private Polyline mRoutePolyline;
+
+    public MapOverlayManager(Context context, MapView mapView) {
+        this.mContext = context;
+        this.mMapView = mapView;
+    }
+
+    public int getLayerIndex() {
+        return mLayerIndex;
+    }
+
+    public int cycleLayer() {
+        mLayerIndex = (mLayerIndex + 1) % 3;
+        mMapView.setTileSource(MapTileSources.getTileSource(mLayerIndex));
+        mMapView.invalidate();
+        return mLayerIndex;
+    }
+
+    public double[] wgsToDisplay(double wgsLng, double wgsLat) {
+        if (MapTileSources.isGcj02Layer(mLayerIndex)) {
+            return MapUtils.wgs2gcj(wgsLng, wgsLat);
+        }
+        return new double[]{wgsLng, wgsLat};
+    }
+
+    public double[] displayToWgs(double dispLng, double dispLat) {
+        if (MapTileSources.isGcj02Layer(mLayerIndex)) {
+            return MapUtils.gcj02towgs84(dispLng, dispLat);
+        }
+        return new double[]{dispLng, dispLat};
+    }
+
+    public void centerOnWgs(double wgsLat, double wgsLng, double zoom) {
+        double[] disp = wgsToDisplay(wgsLng, wgsLat);
+        mMapView.getController().setZoom(zoom);
+        mMapView.getController().animateTo(new GeoPoint(disp[1], disp[0]));
+    }
+
+    public void animateToWgs(double wgsLat, double wgsLng) {
+        double[] disp = wgsToDisplay(wgsLng, wgsLat);
+        mMapView.getController().animateTo(new GeoPoint(disp[1], disp[0]));
+    }
+
+    public void showSingleMarker(double wgsLat, double wgsLng) {
+        if (Double.isNaN(wgsLat) || Double.isNaN(wgsLng)) return;
+        double[] disp = wgsToDisplay(wgsLng, wgsLat);
+        GeoPoint gp = new GeoPoint(disp[1], disp[0]);
+        if (mSelectedMarker == null) {
+            mSelectedMarker = new Marker(mMapView);
+            mSelectedMarker.setIcon(ContextCompat.getDrawable(mContext, R.drawable.ic_map_pin));
+            mSelectedMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+            mSelectedMarker.setInfoWindow(null);
+        }
+        if (!mMapView.getOverlays().contains(mSelectedMarker)) {
+            mMapView.getOverlays().add(mSelectedMarker);
+        }
+        mSelectedMarker.setPosition(gp);
+        mMapView.invalidate();
+    }
+
+    public void hideSingleMarker() {
+        if (mSelectedMarker != null) {
+            mMapView.getOverlays().remove(mSelectedMarker);
+            mMapView.invalidate();
+        }
+    }
+
+    public void updateLivePositionMarker(double wgsLat, double wgsLng, float bearingDeg) {
+        if (Double.isNaN(wgsLat) || Double.isNaN(wgsLng)) return;
+        double[] disp = wgsToDisplay(wgsLng, wgsLat);
+        GeoPoint gp = new GeoPoint(disp[1], disp[0]);
+        if (mLivePositionMarker == null) {
+            mLivePositionMarker = new Marker(mMapView);
+            mLivePositionMarker.setIcon(ContextCompat.getDrawable(mContext, R.drawable.ic_live_location_puck));
+            mLivePositionMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+            mLivePositionMarker.setFlat(true);
+            mLivePositionMarker.setInfoWindow(null);
+        }
+        mLivePositionMarker.setPosition(gp);
+        mLivePositionMarker.setRotation(-bearingDeg);
+        bringLiveMarkerToTop();
+        mMapView.invalidate();
+    }
+
+    public void bringLiveMarkerToTop() {
+        if (mLivePositionMarker != null) {
+            mMapView.getOverlays().remove(mLivePositionMarker);
+            mMapView.getOverlays().add(mLivePositionMarker);
+        }
+    }
+
+    public void removeLivePositionMarker() {
+        if (mLivePositionMarker != null) {
+            mMapView.getOverlays().remove(mLivePositionMarker);
+            mMapView.invalidate();
+        }
+    }
+
+    public void clearRouteOverlays() {
+        for (Marker m : mRouteMarkers) {
+            mMapView.getOverlays().remove(m);
+        }
+        mRouteMarkers.clear();
+        if (mRoutePolyline != null) {
+            mMapView.getOverlays().remove(mRoutePolyline);
+            mRoutePolyline = null;
+        }
+        mMapView.invalidate();
+    }
+
+    public void renderRoute(List<RoutePoint> points, RouteNodeInteractionListener listener) {
+        clearRouteOverlays();
+        int count = points.size();
+        if (count == 0) return;
+
+        List<GeoPoint> dispPoints = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            RoutePoint p = points.get(i);
+            double[] disp = wgsToDisplay(p.lng, p.lat);
+            dispPoints.add(new GeoPoint(disp[1], disp[0]));
+        }
+
+        if (dispPoints.size() >= 2) {
+            mRoutePolyline = new Polyline(mMapView);
+            mRoutePolyline.setPoints(dispPoints);
+            mRoutePolyline.getOutlinePaint().setColor(Color.parseColor("#0D9488"));
+            mRoutePolyline.getOutlinePaint().setStrokeWidth(11f);
+            mRoutePolyline.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
+            mMapView.getOverlays().add(mRoutePolyline);
+        }
+
+        // 若经道路吸附展开后节点很多（> 25），仅渲染起终点与抽样关键节点，避免地图密密麻麻遮挡
+        boolean dense = count > 25;
+        for (int i = 0; i < count; i++) {
+            if (dense && i != 0 && i != count - 1) continue;
+            final int nodeIdx = i;
+            Marker marker = new Marker(mMapView);
+            marker.setPosition(dispPoints.get(i));
+            marker.setIcon(MapMarkerFactory.createWaypointMarker(mContext, i, count));
+            marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+            marker.setInfoWindow(null);
+
+            if (!dense && listener != null) {
+                marker.setDraggable(true);
+                marker.setOnMarkerDragListener(new Marker.OnMarkerDragListener() {
+                    @Override
+                    public void onMarkerDrag(Marker m) {}
+
+                    @Override
+                    public void onMarkerDragEnd(Marker m) {
+                        GeoPoint pos = m.getPosition();
+                        double[] wgs = displayToWgs(pos.getLongitude(), pos.getLatitude());
+                        listener.onNodeMoved(nodeIdx, wgs[1], wgs[0]);
+                    }
+
+                    @Override
+                    public void onMarkerDragStart(Marker m) {}
+                });
+                marker.setOnMarkerClickListener((m, mapView) -> {
+                    listener.onNodeClicked(nodeIdx);
+                    return true;
+                });
+            }
+
+            mMapView.getOverlays().add(marker);
+            mRouteMarkers.add(marker);
+        }
+
+        bringLiveMarkerToTop();
+        mMapView.invalidate();
+    }
+}
