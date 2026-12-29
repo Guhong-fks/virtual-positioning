@@ -235,6 +235,12 @@
             app:iconSpaceReserved="false"/>
 
         <Preference
+            app:key="setting_check_update"
+            app:title="@string/nav_menu_upgrade"
+            app:summary="检查 GitHub Releases 最新版本"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
             app:key="setting_author"
             app:title="@string/setting_author"
             app:defaultValue="@string/app_author"

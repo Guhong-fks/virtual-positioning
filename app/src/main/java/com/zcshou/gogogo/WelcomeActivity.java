@@ -40,17 +40,27 @@ public class WelcomeActivity extends AppCompatActivity {
     private final ArrayList<String> reqPermissions = new ArrayList<>();
 
     private CheckBox checkBox;
-    private Boolean mAgreement;
-    private Boolean mPrivacy;
+    private boolean mAgreement;
+    private boolean mPrivacy;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        setContentView(R.layout.activity_welcome);
-
-        // 生成默认参数的值（一定要尽可能早的调用，因为后续有些界面可能需要使用参数）
+        // 尽早初始化默认设置项
         PreferenceManager.setDefaultValues(this, R.xml.preferences_main, false);
+
+        preferences = getSharedPreferences(KEY_ACCEPT_AGREEMENT, MODE_PRIVATE);
+        mPrivacy = preferences.getBoolean(KEY_ACCEPT_PRIVACY, false);
+        mAgreement = preferences.getBoolean(KEY_ACCEPT_AGREEMENT, false);
+
+        // 若已同意协议且已授予必要定位权限，直接跳过欢迎页进入主界面（彻底避免冷启动重复弹出条款页）
+        if (mAgreement && mPrivacy && hasLocationPermission()) {
+            launchMainAndFinish();
+            return;
+        }
+
+        setContentView(R.layout.activity_welcome);
 
         Button startBtn = findViewById(R.id.startButton);
         startBtn.setOnClickListener(v -> startMainActivity());
@@ -58,24 +68,15 @@ public class WelcomeActivity extends AppCompatActivity {
         checkAgreementAndPrivacy();
     }
 
-    @Override
-    protected void onPause() {
-        super.onPause();
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-    }
-
-    @Override
-    protected void onStop() {
-        super.onStop();
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
+    private void launchMainAndFinish() {
+        Intent intent = new Intent(WelcomeActivity.this, MainActivity.class);
+        startActivity(intent);
+        WelcomeActivity.this.finish();
     }
 
     @Override
@@ -85,14 +86,15 @@ public class WelcomeActivity extends AppCompatActivity {
                 super.onRequestPermissionsResult(requestCode, permissions, grantResults);
                 return;
             }
-            for (int grantResult : grantResults) {
-                if (grantResult != PackageManager.PERMISSION_GRANTED) {
-                    GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_permission));
-                    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+            if (hasLocationPermission()) {
+                isPermission = true;
+                if (mAgreement && mPrivacy) {
+                    launchMainAndFinish();
                     return;
                 }
+            } else {
+                GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_permission));
             }
-            isPermission = true;
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
@@ -102,11 +104,9 @@ public class WelcomeActivity extends AppCompatActivity {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             reqPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
         }
-
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             reqPermissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         }
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 reqPermissions.add(Manifest.permission.POST_NOTIFICATIONS);
@@ -121,20 +121,13 @@ public class WelcomeActivity extends AppCompatActivity {
     }
 
     private void startMainActivity() {
-        if (!checkBox.isChecked()) {
+        if (!checkBox.isChecked() || !mAgreement || !mPrivacy) {
             GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_agreement));
             return;
         }
 
-        if (!GoUtils.isGpsOpened(this)) {
-            GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_gps));
-            return;
-        }
-
-        if (isPermission) {
-            Intent intent = new Intent(WelcomeActivity.this, MainActivity.class);
-            startActivity(intent);
-            WelcomeActivity.this.finish();
+        if (isPermission || hasLocationPermission()) {
+            launchMainAndFinish();
         } else {
             checkDefaultPermissions();
         }
@@ -147,13 +140,10 @@ public class WelcomeActivity extends AppCompatActivity {
         } else {
             checkBox.setChecked(false);
         }
-        //实例化Editor对象
-        SharedPreferences.Editor editor = preferences.edit();
-        //存入数据
-        editor.putBoolean(KEY_ACCEPT_AGREEMENT, mAgreement);
-        editor.putBoolean(KEY_ACCEPT_PRIVACY, mPrivacy);
-        //提交修改
-        editor.apply();
+        preferences.edit()
+                .putBoolean(KEY_ACCEPT_AGREEMENT, mAgreement)
+                .putBoolean(KEY_ACCEPT_PRIVACY, mPrivacy)
+                .apply();
     }
 
     private void showAgreementDialog() {
@@ -176,17 +166,13 @@ public class WelcomeActivity extends AppCompatActivity {
 
             tvCancel.setOnClickListener(v -> {
                 mAgreement = false;
-
                 doAcceptation();
-
                 alertDialog.cancel();
             });
 
             tvAgree.setOnClickListener(v -> {
                 mAgreement = true;
-
                 doAcceptation();
-
                 alertDialog.cancel();
             });
         }
@@ -212,17 +198,13 @@ public class WelcomeActivity extends AppCompatActivity {
 
             tvCancel.setOnClickListener(v -> {
                 mPrivacy = false;
-
                 doAcceptation();
-
                 alertDialog.cancel();
             });
 
             tvAgree.setOnClickListener(v -> {
                 mPrivacy = true;
-
                 doAcceptation();
-
                 alertDialog.cancel();
             });
         }
@@ -230,12 +212,7 @@ public class WelcomeActivity extends AppCompatActivity {
 
     @SuppressLint("ClickableViewAccessibility")
     private void checkAgreementAndPrivacy() {
-        preferences = getSharedPreferences(KEY_ACCEPT_AGREEMENT, MODE_PRIVATE);
-        mPrivacy = preferences.getBoolean(KEY_ACCEPT_PRIVACY, false);
-        mAgreement = preferences.getBoolean(KEY_ACCEPT_AGREEMENT, false);
-
         checkBox = findViewById(R.id.check_agreement);
-        // 拦截 CheckBox 的点击事件
         checkBox.setOnTouchListener((v, event) -> {
             if (v instanceof TextView) {
                 TextView text = (TextView) v;
@@ -255,15 +232,11 @@ public class WelcomeActivity extends AppCompatActivity {
                     GoUtils.DisplayToast(this, getResources().getString(R.string.app_error_read));
                     checkBox.setChecked(false);
                 }
-            } else {
-                mPrivacy = false;
-                mAgreement = false;
             }
         });
 
         String str = getString(R.string.app_agreement_privacy);
         SpannableStringBuilder builder = getSpannableStringBuilder(str);
-
         checkBox.setText(builder);
         checkBox.setMovementMethod(LinkMovementMethod.getInstance());
 
@@ -292,7 +265,8 @@ public class WelcomeActivity extends AppCompatActivity {
         };
         int agreement_start = str.indexOf("《");
         int agreement_end = str.indexOf("》") + 1;
-        builder.setSpan(clickSpanAgreement, agreement_start,agreement_end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        builder.setSpan(clickSpanAgreement, agreement_start, agreement_end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+
         ClickableSpan clickSpanPrivacy = new ClickableSpan() {
             @Override
             public void onClick(@NonNull View widget) {

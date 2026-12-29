@@ -13,8 +13,10 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.location.Location;
+import android.location.LocationListener;
 import android.location.LocationManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.provider.Settings;
@@ -54,6 +56,7 @@ import com.zcshou.gogogo.databinding.ActivityMainBinding;
 import com.zcshou.gogogo.databinding.MainContentBinding;
 import com.zcshou.gogogo.databinding.MainMapBinding;
 import com.zcshou.map.MapOverlayManager;
+import com.zcshou.network.AppUpdateChecker;
 import com.zcshou.network.LocationSearchService;
 import com.zcshou.network.RoutePlanService;
 import com.zcshou.service.ServiceGo;
@@ -100,7 +103,23 @@ public class MainActivity extends BaseActivity {
 
     private double mLiveWgsLat = Double.NaN;
     private double mLiveWgsLng = Double.NaN;
+    private double mRealWgsLat = Double.NaN;
+    private double mRealWgsLng = Double.NaN;
     private boolean mFollowCamera = true;
+    private boolean mCenterToggleReal = false;
+    private LocationManager mRealLocationManager;
+    private boolean mRealLocListening = false;
+
+    private final LocationListener mRealLocationListener = location -> {
+        if (location == null || ServiceGo.isRunning()) return;
+        boolean isMock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                ? location.isMock()
+                : location.isFromMockProvider();
+        if (isMock) return;
+        mRealWgsLat = location.getLatitude();
+        mRealWgsLng = location.getLongitude();
+        mOverlayManager.updateRealLocationMarker(mRealWgsLat, mRealWgsLng);
+    };
 
     private boolean isMockServStart = false;
     private boolean mServiceBound = false;
@@ -228,6 +247,7 @@ public class MainActivity extends BaseActivity {
         if (!isMockServStart) {
             mOverlayManager.removeLivePositionMarker();
         }
+        startRealLocationUpdates();
         updateSpeedButtonLabels();
         updateStatusIndicators();
     }
@@ -235,6 +255,7 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        stopRealLocationUpdates();
         mMapBinding.bdMapView.onPause();
     }
 
@@ -297,6 +318,8 @@ public class MainActivity extends BaseActivity {
                 mContentBinding.bottomNavigation.setSelectedItemId(R.id.tab_settings);
             } else if (id == R.id.nav_dev) {
                 openDeveloperOptions();
+            } else if (id == R.id.nav_update) {
+                AppUpdateChecker.checkForUpdate(this, true);
             } else if (id == R.id.nav_feedback) {
                 File file = new File(getExternalFilesDir("Logs"), GoApplication.LOG_FILE_NAME);
                 ShareUtils.shareFile(this, file, String.valueOf(item.getTitle()));
@@ -448,6 +471,9 @@ public class MainActivity extends BaseActivity {
 
         mMapBinding.btnMapLayer.setOnClickListener(v -> {
             int layer = mOverlayManager.cycleLayer();
+            if (!Double.isNaN(mRealWgsLat) && !Double.isNaN(mRealWgsLng)) {
+                mOverlayManager.updateRealLocationMarker(mRealWgsLat, mRealWgsLng);
+            }
             if (mCurrentPage == PAGE_SINGLE) mOverlayManager.showSingleMarker(mSelectedWgsLat, mSelectedWgsLng);
             else if (mCurrentPage == PAGE_ROUTE) renderRouteOnMap();
             if (!Double.isNaN(mLiveWgsLat) && !Double.isNaN(mLiveWgsLng)) {
@@ -457,8 +483,21 @@ public class MainActivity extends BaseActivity {
         });
 
         mMapBinding.curPosition.setOnClickListener(v -> {
-            if (isMockServStart && !Double.isNaN(mLiveWgsLat) && !Double.isNaN(mLiveWgsLng)) {
+            boolean hasLive = isMockServStart && !Double.isNaN(mLiveWgsLat) && !Double.isNaN(mLiveWgsLng);
+            boolean hasReal = !Double.isNaN(mRealWgsLat) && !Double.isNaN(mRealWgsLng);
+            if (hasLive && hasReal) {
+                if (mCenterToggleReal) {
+                    mOverlayManager.centerOnWgs(mRealWgsLat, mRealWgsLng, 16.0);
+                    GoUtils.DisplayToast(this, "已定位到真实位置（蓝点）");
+                } else {
+                    mOverlayManager.centerOnWgs(mLiveWgsLat, mLiveWgsLng, 16.5);
+                    GoUtils.DisplayToast(this, "已定位到模拟位置（绿标）");
+                }
+                mCenterToggleReal = !mCenterToggleReal;
+            } else if (hasLive) {
                 mOverlayManager.centerOnWgs(mLiveWgsLat, mLiveWgsLng, 16.5);
+            } else if (hasReal) {
+                mOverlayManager.centerOnWgs(mRealWgsLat, mRealWgsLng, 16.0);
             } else {
                 moveToLastKnownLocation();
             }
@@ -546,6 +585,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void startGoLocation(double wgsLat, double wgsLng) {
+        stopRealLocationUpdates();
         double alt = parseDouble(sharedPreferences.getString("setting_altitude", "55.0"), 55.0);
         Intent intent = new Intent(this, ServiceGo.class);
         intent.putExtra(LNG_MSG_ID, wgsLng);
@@ -575,6 +615,7 @@ public class MainActivity extends BaseActivity {
         mOverlayManager.removeLivePositionMarker();
         mMapBinding.btnRoutePlay.setText("开始移动");
         mMapBinding.progressRoute.setProgress(0);
+        startRealLocationUpdates();
         updateStatusIndicators();
     }
 
@@ -815,6 +856,36 @@ public class MainActivity extends BaseActivity {
     }
 
     @SuppressLint("MissingPermission")
+    private void startRealLocationUpdates() {
+        if (mRealLocListening || ServiceGo.isRunning()) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        try {
+            if (mRealLocationManager == null) {
+                mRealLocationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            }
+            if (mRealLocationManager == null) return;
+            if (mRealLocationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                mRealLocationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 3000L, 5f, mRealLocationListener);
+            }
+            if (mRealLocationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                mRealLocationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 10f, mRealLocationListener);
+            }
+            mRealLocListening = true;
+        } catch (Exception ignored) {}
+    }
+
+    private void stopRealLocationUpdates() {
+        if (!mRealLocListening || mRealLocationManager == null) return;
+        try {
+            mRealLocationManager.removeUpdates(mRealLocationListener);
+        } catch (Exception ignored) {}
+        mRealLocListening = false;
+    }
+
+    @SuppressLint("MissingPermission")
     private void moveToLastKnownLocation() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -826,6 +897,14 @@ public class MainActivity extends BaseActivity {
             Location loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             if (loc == null) loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
             if (loc != null) {
+                boolean isMock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        ? loc.isMock()
+                        : loc.isFromMockProvider();
+                if (!isMock && !ServiceGo.isRunning()) {
+                    mRealWgsLat = loc.getLatitude();
+                    mRealWgsLng = loc.getLongitude();
+                    mOverlayManager.updateRealLocationMarker(mRealWgsLat, mRealWgsLng);
+                }
                 mOverlayManager.centerOnWgs(loc.getLatitude(), loc.getLongitude(), 16.0);
             }
         } catch (Exception ignored) {}

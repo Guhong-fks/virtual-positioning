@@ -13,6 +13,7 @@ import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.SwitchPreferenceCompat;
 
 import com.elvishew.xlog.XLog;
+import com.zcshou.network.AppUpdateChecker;
 import com.zcshou.utils.GoUtils;
 
 import java.util.Objects;
@@ -136,6 +137,16 @@ public class FragmentSettings extends PreferenceFragmentCompat {
         Preference pfVersion = findPreference("setting_version");
         if (pfVersion != null) {
             pfVersion.setSummary(verName);
+        }
+
+        Preference pfUpdate = findPreference("setting_check_update");
+        if (pfUpdate != null) {
+            pfUpdate.setOnPreferenceClickListener(preference -> {
+                if (getContext() != null) {
+                    AppUpdateChecker.checkForUpdate(getContext(), true);
+                }
+                return true;
+            });
         }
     }
 }

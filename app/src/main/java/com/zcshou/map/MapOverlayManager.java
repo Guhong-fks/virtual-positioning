@@ -33,6 +33,7 @@ public class MapOverlayManager {
     private final MapView mMapView;
     private int mLayerIndex = MapTileSources.LAYER_GAODE_NORMAL;
 
+    private Marker mRealLocationMarker;
     private Marker mSelectedMarker;
     private Marker mLivePositionMarker;
     private final List<Marker> mRouteMarkers = new ArrayList<>();
@@ -77,6 +78,25 @@ public class MapOverlayManager {
     public void animateToWgs(double wgsLat, double wgsLng) {
         double[] disp = wgsToDisplay(wgsLng, wgsLat);
         mMapView.getController().animateTo(new GeoPoint(disp[1], disp[0]));
+    }
+
+    public void updateRealLocationMarker(double wgsLat, double wgsLng) {
+        if (Double.isNaN(wgsLat) || Double.isNaN(wgsLng)) return;
+        double[] disp = wgsToDisplay(wgsLng, wgsLat);
+        GeoPoint gp = new GeoPoint(disp[1], disp[0]);
+        if (mRealLocationMarker == null) {
+            mRealLocationMarker = new Marker(mMapView);
+            mRealLocationMarker.setIcon(ContextCompat.getDrawable(mContext, R.drawable.ic_real_location_dot));
+            mRealLocationMarker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+            mRealLocationMarker.setInfoWindow(null);
+        }
+        if (!mMapView.getOverlays().contains(mRealLocationMarker)) {
+            // 放在底层（仅在 MapEventsOverlay 之上），避免遮挡选点图钉与模拟移动标点
+            int insertIdx = mMapView.getOverlays().isEmpty() ? 0 : 1;
+            mMapView.getOverlays().add(insertIdx, mRealLocationMarker);
+        }
+        mRealLocationMarker.setPosition(gp);
+        mMapView.invalidate();
     }
 
     public void showSingleMarker(double wgsLat, double wgsLng) {
