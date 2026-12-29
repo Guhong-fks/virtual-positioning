@@ -74,17 +74,20 @@ public class MapUtils {
         if (outOfChina(lng, lat)) {
             return new double[]{lng, lat};
         }
-        double dlat = transformLat(lng - 105.0, lat - 35.0);
-        double dlng = transformLon(lng - 105.0, lat - 35.0);
-        double radlat = lat / 180.0 * pi;
-        double magic = Math.sin(radlat);
-        magic = 1 - ee * magic * magic;
-        double sqrtmagic = Math.sqrt(magic);
-        dlat = (dlat * 180.0) / ((a * (1 - ee)) / (magic * sqrtmagic) * pi);
-        dlng = (dlng * 180.0) / (a / sqrtmagic * Math.cos(radlat) * pi);
-        double mglat = lat + dlat;
-        double mglng = lng + dlng;
-        return new double[]{lng * 2 - mglng, lat * 2 - mglat};
+        // 迭代反解（4 次迭代可达亚厘米级精度，避免道路吸附与底图之间出现 1~2 米偏移）
+        double wgsLng = lng;
+        double wgsLat = lat;
+        for (int i = 0; i < 4; i++) {
+            double[] gcj = wgs2gcj(wgsLng, wgsLat);
+            double dLng = gcj[0] - lng;
+            double dLat = gcj[1] - lat;
+            wgsLng -= dLng;
+            wgsLat -= dLat;
+            if (Math.abs(dLng) < 1e-9 && Math.abs(dLat) < 1e-9) {
+                break;
+            }
+        }
+        return new double[]{wgsLng, wgsLat};
     }
 
     private static double transformLat(double lat, double lon) {

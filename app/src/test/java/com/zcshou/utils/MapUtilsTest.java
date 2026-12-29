@@ -17,7 +17,7 @@ public class MapUtilsTest {
         double[] gcj = MapUtils.wgs2gcj(lng, lat);
         double[] back = MapUtils.gcj02towgs84(gcj[0], gcj[1]);
         double errM = RouteUtils.haversineDistance(lat, lng, back[1], back[0]);
-        assertTrue("Beijing WGS84<->GCJ02 round-trip error should be < 2m, got " + errM, errM < 2.0);
+        assertTrue("Beijing WGS84<->GCJ02 round-trip error should be < 0.05m, got " + errM, errM < 0.05);
     }
 
     @Test

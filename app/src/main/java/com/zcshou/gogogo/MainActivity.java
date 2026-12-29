@@ -18,7 +18,9 @@ import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -131,8 +133,14 @@ public class MainActivity extends BaseActivity {
     private DataBaseRoute mRouteDb;
 
     private boolean mPendingStartRoute = false;
-    private final List<RoutePoint> mCurrentRoutePoints = new ArrayList<>();
+    private final List<RoutePoint> mRouteWaypoints = new ArrayList<>();
+    private final List<RoutePoint> mSnappedRoutePoints = new ArrayList<>();
+    private boolean mSnapToRoadEnabled = false;
+    private boolean mSnapInProgress = false;
+    private String mSnappedProviderLabel = "";
     private String mActiveSpeedKey = "setting_walk";
+    private final Handler mUiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mAutoSnapRunnable = this::executeRoadSnap;
 
     private final ServiceGo.LocationUpdateListener mLiveLocationListener =
             (wgsLat, wgsLng, alt, bearing, speedMps, routeProgress, routePlaying) -> runOnUiThread(() -> {
@@ -176,10 +184,15 @@ public class MainActivity extends BaseActivity {
                     String name = result.getData().getStringExtra(RouteActivity.EXTRA_ROUTE_NAME);
                     List<RoutePoint> pts = DataBaseRoute.deserializePoints(json);
                     if (!pts.isEmpty()) {
-                        mCurrentRoutePoints.clear();
-                        mCurrentRoutePoints.addAll(pts);
+                        cancelPendingSnap();
+                        mRouteWaypoints.clear();
+                        mRouteWaypoints.addAll(pts);
+                        mSnappedRoutePoints.clear();
+                        mSnapToRoadEnabled = false;
+                        mSnappedProviderLabel = "";
                         mContentBinding.bottomNavigation.setSelectedItemId(R.id.tab_route);
                         switchToPage(PAGE_ROUTE);
+                        updateSnapButtonUi();
                         renderRouteOnMap();
                         mOverlayManager.centerOnWgs(pts.get(0).lat, pts.get(0).lng, 16.0);
                         GoUtils.DisplayToast(this, "已加载路线: " + (name != null ? name : ""));
@@ -261,6 +274,7 @@ public class MainActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        cancelPendingSnap();
         mSearchService.cancelAll();
         if (mServiceBinder != null) {
             mServiceBinder.setLocationUpdateListener(null);
@@ -624,29 +638,35 @@ public class MainActivity extends BaseActivity {
                 v -> mRouteActivityLauncher.launch(new Intent(this, RouteActivity.class)));
 
         mMapBinding.btnRouteSnap.setOnClickListener(v -> {
-            if (mCurrentRoutePoints.size() < 2) {
+            if (mSnapInProgress) {
+                cancelPendingSnap();
+                mSnapToRoadEnabled = false;
+                mSnappedRoutePoints.clear();
+                mSnappedProviderLabel = "";
+                updateSnapButtonUi();
+                renderRouteOnMap();
+                GoUtils.DisplayToast(this, "已取消道路吸附");
+                return;
+            }
+            if (mSnapToRoadEnabled) {
+                cancelPendingSnap();
+                mSnapToRoadEnabled = false;
+                mSnappedRoutePoints.clear();
+                mSnappedProviderLabel = "";
+                if (mServiceBinder != null) mServiceBinder.stopRoute();
+                updateSnapButtonUi();
+                renderRouteOnMap();
+                GoUtils.DisplayToast(this, "已还原为手动直线路径");
+                return;
+            }
+            if (mRouteWaypoints.size() < 2) {
                 GoUtils.DisplayToast(this, getString(R.string.route_need_two_points));
                 return;
             }
-            GoUtils.DisplayToast(this, "正在规划道路轨迹...");
-            String amapKey = sharedPreferences.getString("setting_amap_web_key", "");
-            mRoutePlanService.snapToRoad(mCurrentRoutePoints, mActiveSpeedKey, amapKey, new RoutePlanService.RoutePlanCallback() {
-                @Override
-                public void onPlanned(List<RoutePoint> snappedPoints, String providerLabel) {
-                    mCurrentRoutePoints.clear();
-                    mCurrentRoutePoints.addAll(snappedPoints);
-                    if (mServiceBinder != null) mServiceBinder.stopRoute();
-                    renderRouteOnMap();
-                    GoUtils.DisplayToast(MainActivity.this,
-                            "已通过" + providerLabel + "吸附道路（" + snappedPoints.size() + " 个轨迹点）");
-                }
-
-                @Override
-                public void onError(String message) {
-                    GoUtils.DisplayToast(MainActivity.this, message);
-                }
-            });
+            mSnapToRoadEnabled = true;
+            executeRoadSnap();
         });
+        updateSnapButtonUi();
 
         mMapBinding.tvFollowCamera.setOnClickListener(v -> {
             mFollowCamera = !mFollowCamera;
@@ -662,19 +682,36 @@ public class MainActivity extends BaseActivity {
         updateSpeedButtonLabels();
 
         mMapBinding.btnRouteUndo.setOnClickListener(v -> {
-            if (!mCurrentRoutePoints.isEmpty()) {
-                mCurrentRoutePoints.remove(mCurrentRoutePoints.size() - 1);
+            if (!mRouteWaypoints.isEmpty()) {
+                mRouteWaypoints.remove(mRouteWaypoints.size() - 1);
+                mSnappedRoutePoints.clear();
+                mSnappedProviderLabel = "";
                 if (mServiceBinder != null) mServiceBinder.stopRoute();
-                renderRouteOnMap();
+                if (mSnapToRoadEnabled && mRouteWaypoints.size() >= 2) {
+                    renderRouteOnMap();
+                    scheduleAutoSnap(180L);
+                } else {
+                    cancelPendingSnap();
+                    if (mRouteWaypoints.size() < 2) {
+                        mSnapToRoadEnabled = false;
+                    }
+                    updateSnapButtonUi();
+                    renderRouteOnMap();
+                }
             }
         });
 
         mMapBinding.btnRouteClear.setOnClickListener(v -> {
+            cancelPendingSnap();
             if (mServiceBinder != null) mServiceBinder.stopRoute();
-            mCurrentRoutePoints.clear();
+            mRouteWaypoints.clear();
+            mSnappedRoutePoints.clear();
+            mSnapToRoadEnabled = false;
+            mSnappedProviderLabel = "";
             mMapBinding.btnRoutePlay.setText("开始移动");
             mMapBinding.progressRoute.setProgress(0);
             if (!isMockServStart) mOverlayManager.removeLivePositionMarker();
+            updateSnapButtonUi();
             renderRouteOnMap();
         });
 
@@ -686,7 +723,12 @@ public class MainActivity extends BaseActivity {
         mMapBinding.btnRouteSave.setOnClickListener(v -> showSaveRouteDialog());
 
         mMapBinding.btnRoutePlay.setOnClickListener(v -> {
-            if (mCurrentRoutePoints.size() < 2) {
+            if (mSnapInProgress) {
+                GoUtils.DisplayToast(this, "正在吸附道路轨迹，请稍候...");
+                return;
+            }
+            List<RoutePoint> effective = getEffectiveRoutePoints();
+            if (effective.size() < 2) {
                 GoUtils.DisplayToast(this, getString(R.string.route_need_two_points));
                 return;
             }
@@ -703,7 +745,7 @@ public class MainActivity extends BaseActivity {
             }
             if (!ensureMockPrerequisites()) return;
             if (!isMockServStart) {
-                RoutePoint first = mCurrentRoutePoints.get(0);
+                RoutePoint first = effective.get(0);
                 mPendingStartRoute = true;
                 startGoLocation(first.lat, first.lng);
             } else {
@@ -712,83 +754,213 @@ public class MainActivity extends BaseActivity {
         });
     }
 
+    private List<RoutePoint> getEffectiveRoutePoints() {
+        if (mSnapToRoadEnabled && mSnappedRoutePoints.size() >= 2) {
+            return mSnappedRoutePoints;
+        }
+        return mRouteWaypoints;
+    }
+
+    private void cancelPendingSnap() {
+        mUiHandler.removeCallbacks(mAutoSnapRunnable);
+        if (mRoutePlanService != null) {
+            mRoutePlanService.cancelAll();
+        }
+        mSnapInProgress = false;
+    }
+
+    private void scheduleAutoSnap(long delayMs) {
+        mUiHandler.removeCallbacks(mAutoSnapRunnable);
+        if (!mSnapToRoadEnabled || mRouteWaypoints.size() < 2) {
+            return;
+        }
+        mUiHandler.postDelayed(mAutoSnapRunnable, delayMs);
+    }
+
+    private void executeRoadSnap() {
+        if (!mSnapToRoadEnabled || mRouteWaypoints.size() < 2) {
+            mSnapInProgress = false;
+            updateSnapButtonUi();
+            return;
+        }
+        mUiHandler.removeCallbacks(mAutoSnapRunnable);
+        mSnapInProgress = true;
+        updateSnapButtonUi();
+        renderRouteOnMap();
+
+        String amapKey = sharedPreferences.getString("setting_amap_web_key", "");
+        mRoutePlanService.snapToRoad(mRouteWaypoints, mActiveSpeedKey, amapKey, new RoutePlanService.RoutePlanCallback() {
+            @Override
+            public void onPlanned(List<RoutePoint> snappedPoints, String providerLabel) {
+                mSnapInProgress = false;
+                if (!mSnapToRoadEnabled || mRouteWaypoints.size() < 2) {
+                    updateSnapButtonUi();
+                    return;
+                }
+                mSnappedRoutePoints.clear();
+                mSnappedRoutePoints.addAll(snappedPoints);
+                mSnappedProviderLabel = providerLabel;
+                if (mServiceBinder != null) mServiceBinder.stopRoute();
+                updateSnapButtonUi();
+                renderRouteOnMap();
+                GoUtils.DisplayToast(MainActivity.this,
+                        "已通过" + providerLabel + "吸附道路（" + snappedPoints.size() + " 个轨迹点）");
+            }
+
+            @Override
+            public void onError(String message) {
+                mSnapInProgress = false;
+                mSnapToRoadEnabled = false;
+                mSnappedRoutePoints.clear();
+                mSnappedProviderLabel = "";
+                updateSnapButtonUi();
+                renderRouteOnMap();
+                GoUtils.DisplayToast(MainActivity.this, message);
+            }
+        });
+    }
+
+    private void updateSnapButtonUi() {
+        if (mMapBinding == null) return;
+        if (mSnapInProgress) {
+            mMapBinding.btnRouteSnap.setText("吸附中...");
+            mMapBinding.btnRouteSnap.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+        } else if (mSnapToRoadEnabled && mSnappedRoutePoints.size() >= 2) {
+            mMapBinding.btnRouteSnap.setText("已吸附 ✓");
+            mMapBinding.btnRouteSnap.setTextColor(Color.parseColor("#059669"));
+        } else if (mSnapToRoadEnabled) {
+            mMapBinding.btnRouteSnap.setText("吸附: 开");
+            mMapBinding.btnRouteSnap.setTextColor(ContextCompat.getColor(this, R.color.brand_tint));
+        } else {
+            mMapBinding.btnRouteSnap.setText("吸附道路");
+            mMapBinding.btnRouteSnap.setTextColor(ContextCompat.getColor(this, R.color.brand_tint));
+        }
+    }
+
     private void addRouteWaypointWgs(double wgsLat, double wgsLng) {
         double alt = parseDouble(sharedPreferences.getString("setting_altitude", "55.0"), 55.0);
-        mCurrentRoutePoints.add(new RoutePoint(wgsLat, wgsLng, alt, "节点" + (mCurrentRoutePoints.size() + 1)));
+        mRouteWaypoints.add(new RoutePoint(wgsLat, wgsLng, alt, "节点" + (mRouteWaypoints.size() + 1)));
+        mSnappedRoutePoints.clear();
+        mSnappedProviderLabel = "";
         renderRouteOnMap();
+        if (mSnapToRoadEnabled && mRouteWaypoints.size() >= 2) {
+            scheduleAutoSnap(320L);
+        }
     }
 
     private void renderRouteOnMap() {
-        mOverlayManager.renderRoute(mCurrentRoutePoints, new MapOverlayManager.RouteNodeInteractionListener() {
+        List<RoutePoint> snapped = (mSnapToRoadEnabled && mSnappedRoutePoints.size() >= 2) ? mSnappedRoutePoints : null;
+        mOverlayManager.renderRoute(mRouteWaypoints, snapped, new MapOverlayManager.RouteNodeInteractionListener() {
             @Override
             public void onNodeMoved(int index, double newWgsLat, double newWgsLng) {
-                if (index >= 0 && index < mCurrentRoutePoints.size()) {
-                    mCurrentRoutePoints.get(index).lat = newWgsLat;
-                    mCurrentRoutePoints.get(index).lng = newWgsLng;
+                if (index >= 0 && index < mRouteWaypoints.size()) {
+                    mRouteWaypoints.get(index).lat = newWgsLat;
+                    mRouteWaypoints.get(index).lng = newWgsLng;
+                    mSnappedRoutePoints.clear();
+                    mSnappedProviderLabel = "";
+                    if (mServiceBinder != null) mServiceBinder.stopRoute();
                     renderRouteOnMap();
+                    if (mSnapToRoadEnabled && mRouteWaypoints.size() >= 2) {
+                        scheduleAutoSnap(180L);
+                    }
                 }
             }
 
             @Override
             public void onNodeClicked(int index) {
-                if (index < 0 || index >= mCurrentRoutePoints.size()) return;
+                if (index < 0 || index >= mRouteWaypoints.size()) return;
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("节点 " + (index + 1))
                         .setMessage("长按可拖动调整位置，是否删除该节点？")
                         .setPositiveButton("删除节点", (d, w) -> {
-                            mCurrentRoutePoints.remove(index);
+                            mRouteWaypoints.remove(index);
+                            mSnappedRoutePoints.clear();
+                            mSnappedProviderLabel = "";
                             if (mServiceBinder != null) mServiceBinder.stopRoute();
-                            renderRouteOnMap();
+                            if (mSnapToRoadEnabled && mRouteWaypoints.size() >= 2) {
+                                renderRouteOnMap();
+                                scheduleAutoSnap(180L);
+                            } else {
+                                cancelPendingSnap();
+                                if (mRouteWaypoints.size() < 2) {
+                                    mSnapToRoadEnabled = false;
+                                }
+                                updateSnapButtonUi();
+                                renderRouteOnMap();
+                            }
                         })
                         .setNegativeButton("取消", null)
                         .show();
             }
         });
 
-        int count = mCurrentRoutePoints.size();
-        if (!isMockServStart && count >= 2) {
-            RoutePoint first = mCurrentRoutePoints.get(0);
-            RoutePoint second = mCurrentRoutePoints.get(1);
-            float bearing = (float) RouteUtils.bearingBetween(first.lat, first.lng, second.lat, second.lng);
-            mLiveWgsLat = first.lat;
-            mLiveWgsLng = first.lng;
-            mOverlayManager.updateLivePositionMarker(first.lat, first.lng, bearing);
+        List<RoutePoint> effective = getEffectiveRoutePoints();
+        int wpCount = mRouteWaypoints.size();
+        if (!isMockServStart) {
+            if (effective.size() >= 2) {
+                RoutePoint first = effective.get(0);
+                RoutePoint second = effective.get(1);
+                float bearing = (float) RouteUtils.bearingBetween(first.lat, first.lng, second.lat, second.lng);
+                mLiveWgsLat = first.lat;
+                mLiveWgsLng = first.lng;
+                mOverlayManager.updateLivePositionMarker(first.lat, first.lng, bearing);
+            } else {
+                mLiveWgsLat = Double.NaN;
+                mLiveWgsLng = Double.NaN;
+                mOverlayManager.removeLivePositionMarker();
+            }
         }
 
-        double dist = RouteUtils.calculateTotalDistance(mCurrentRoutePoints);
+        double dist = RouteUtils.calculateTotalDistance(effective);
         double speed = getActiveRouteSpeed();
         long etaSec = speed > 0 ? Math.round(dist / speed) : 0;
-        mMapBinding.tvRouteNodes.setText(String.valueOf(count));
+        mMapBinding.tvRouteNodes.setText(String.valueOf(wpCount));
         mMapBinding.tvRouteDist.setText(String.format(Locale.US, "%.2f km", dist / 1000.0));
         mMapBinding.tvRouteEta.setText(String.format(Locale.US, "%d分%d秒", etaSec / 60, etaSec % 60));
 
         if (!isMockServStart) {
-            if (count == 0) {
+            if (mSnapInProgress) {
+                mMapBinding.tvRouteLiveTelemetry.setText("正在匹配真实道路轨迹...");
+            } else if (wpCount == 0) {
                 mMapBinding.tvRouteLiveTelemetry.setText("轻触地图添加起点与途经点（长按节点可拖动）");
-            } else if (count == 1) {
+            } else if (wpCount == 1) {
                 mMapBinding.tvRouteLiveTelemetry.setText("已设起点，继续点击地图添加终点");
+            } else if (snapped != null) {
+                mMapBinding.tvRouteLiveTelemetry.setText(String.format(Locale.US,
+                        "已吸附(%s) · %d 轨迹点 · 长按节点可微调",
+                        mSnappedProviderLabel, snapped.size()));
             } else {
-                RoutePoint first = mCurrentRoutePoints.get(0);
-                mMapBinding.tvRouteLiveTelemetry.setText(String.format(Locale.US, "就绪 · 起点 %.5f, %.5f", first.lat, first.lng));
+                RoutePoint first = mRouteWaypoints.get(0);
+                mMapBinding.tvRouteLiveTelemetry.setText(String.format(Locale.US, "直线路径 · 起点 %.5f, %.5f", first.lat, first.lng));
             }
         }
     }
 
     private void startCurrentRoutePlayback() {
-        if (mServiceBinder == null || mCurrentRoutePoints.size() < 2) return;
+        List<RoutePoint> effective = getEffectiveRoutePoints();
+        if (mServiceBinder == null || effective.size() < 2) return;
         double speed = getActiveRouteSpeed();
         boolean loop = sharedPreferences.getBoolean("setting_route_loop", false);
-        mServiceBinder.startRoute(mCurrentRoutePoints, speed, loop);
+        mServiceBinder.startRoute(effective, speed, loop);
         mMapBinding.btnRoutePlay.setText("暂停移动");
         updateStatusIndicators();
         GoUtils.DisplayToast(this, "路线模拟移动已启动");
     }
 
     private void selectRouteSpeedKey(String prefKey) {
+        boolean wasBike = "setting_bike".equals(mActiveSpeedKey);
+        boolean isBike = "setting_bike".equals(prefKey);
         mActiveSpeedKey = prefKey;
         updateSpeedButtonLabels();
         if (mServiceBinder != null) mServiceBinder.setRouteSpeed(getActiveRouteSpeed());
-        renderRouteOnMap();
+        if (mSnapToRoadEnabled && mRouteWaypoints.size() >= 2 && wasBike != isBike) {
+            mSnappedRoutePoints.clear();
+            mSnappedProviderLabel = "";
+            renderRouteOnMap();
+            scheduleAutoSnap(150L);
+        } else {
+            renderRouteOnMap();
+        }
     }
 
     private double getActiveRouteSpeed() {
@@ -911,7 +1083,8 @@ public class MainActivity extends BaseActivity {
     }
 
     private void showSaveRouteDialog() {
-        if (mCurrentRoutePoints.size() < 2) {
+        List<RoutePoint> effective = getEffectiveRoutePoints();
+        if (effective.size() < 2) {
             GoUtils.DisplayToast(this, getString(R.string.route_need_two_points));
             return;
         }
@@ -926,7 +1099,7 @@ public class MainActivity extends BaseActivity {
                     final String finalName = name.isEmpty()
                             ? "路线 " + GoUtils.timeStamp2Date(String.valueOf(System.currentTimeMillis() / 1000L))
                             : name;
-                    final List<RoutePoint> copy = new ArrayList<>(mCurrentRoutePoints);
+                    final List<RoutePoint> copy = new ArrayList<>(effective);
                     final double dist = RouteUtils.calculateTotalDistance(copy);
                     AppExecutors.diskIO(() -> {
                         mRouteDb.insertRoute(finalName, copy, dist, "");

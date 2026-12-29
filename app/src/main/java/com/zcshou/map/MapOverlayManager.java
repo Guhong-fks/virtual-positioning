@@ -2,6 +2,7 @@ package com.zcshou.map;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 
 import androidx.core.content.ContextCompat;
@@ -167,38 +168,57 @@ public class MapOverlayManager {
     }
 
     public void renderRoute(List<RoutePoint> points, RouteNodeInteractionListener listener) {
+        renderRoute(points, null, listener);
+    }
+
+    /**
+     * 渲染路线：
+     * - waypoints：用户放置的控制节点（始终保持可见、可长按拖动、可点击删除；仅当导入密集 GPX > 25 点时自动隐藏中间节点）
+     * - snappedTrack：可选的道路吸附轨迹；非空时折线按贴路实线绘制，为空时按手动直线虚线绘制
+     */
+    public void renderRoute(List<RoutePoint> waypoints,
+                            List<RoutePoint> snappedTrack,
+                            RouteNodeInteractionListener listener) {
         clearRouteOverlays();
-        int count = points.size();
-        if (count == 0) return;
+        if (waypoints == null || waypoints.isEmpty()) return;
 
-        List<GeoPoint> dispPoints = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
-            RoutePoint p = points.get(i);
-            double[] disp = wgsToDisplay(p.lng, p.lat);
-            dispPoints.add(new GeoPoint(disp[1], disp[0]));
-        }
+        boolean isSnapped = snappedTrack != null && snappedTrack.size() >= 2;
+        List<RoutePoint> lineSource = isSnapped ? snappedTrack : waypoints;
 
-        if (dispPoints.size() >= 2) {
+        if (lineSource.size() >= 2) {
+            List<GeoPoint> lineGeoPoints = new ArrayList<>(lineSource.size());
+            for (int i = 0; i < lineSource.size(); i++) {
+                RoutePoint p = lineSource.get(i);
+                double[] disp = wgsToDisplay(p.lng, p.lat);
+                lineGeoPoints.add(new GeoPoint(disp[1], disp[0]));
+            }
             mRoutePolyline = new Polyline(mMapView);
-            mRoutePolyline.setPoints(dispPoints);
-            mRoutePolyline.getOutlinePaint().setColor(Color.parseColor("#0D9488"));
-            mRoutePolyline.getOutlinePaint().setStrokeWidth(11f);
-            mRoutePolyline.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
+            mRoutePolyline.setPoints(lineGeoPoints);
+            Paint paint = mRoutePolyline.getOutlinePaint();
+            paint.setColor(Color.parseColor(isSnapped ? "#0D9488" : "#0284C7"));
+            paint.setStrokeWidth(isSnapped ? 12f : 9f);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            if (!isSnapped) {
+                paint.setPathEffect(new DashPathEffect(new float[]{20f, 12f}, 0f));
+            }
             mMapView.getOverlays().add(mRoutePolyline);
         }
 
-        // 若经道路吸附展开后节点很多（> 25），仅渲染起终点与抽样关键节点，避免地图密密麻麻遮挡
-        boolean dense = count > 25;
-        for (int i = 0; i < count; i++) {
-            if (dense && i != 0 && i != count - 1) continue;
+        int wpCount = waypoints.size();
+        boolean denseWaypoints = wpCount > 25;
+        for (int i = 0; i < wpCount; i++) {
+            if (denseWaypoints && i != 0 && i != wpCount - 1) continue;
+            RoutePoint wp = waypoints.get(i);
+            double[] disp = wgsToDisplay(wp.lng, wp.lat);
             final int nodeIdx = i;
             Marker marker = new Marker(mMapView);
-            marker.setPosition(dispPoints.get(i));
-            marker.setIcon(MapMarkerFactory.createWaypointMarker(mContext, i, count));
+            marker.setPosition(new GeoPoint(disp[1], disp[0]));
+            marker.setIcon(MapMarkerFactory.createWaypointMarker(mContext, i, wpCount));
             marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
             marker.setInfoWindow(null);
 
-            if (!dense && listener != null) {
+            if (!denseWaypoints && listener != null) {
                 marker.setDraggable(true);
                 marker.setOnMarkerDragListener(new Marker.OnMarkerDragListener() {
                     @Override

@@ -42,8 +42,8 @@ android {
         applicationId "com.guhong.lumiloc"
         minSdkVersion 27
         targetSdkVersion 35
-        versionCode 2200
-        versionName '2.2.0'
+        versionCode 2210
+        versionName '2.2.1'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += ['zh', 'zh-rCN', 'en', 'en-rUS']
     }
@@ -98,6 +98,7 @@ dependencies {
     implementation 'com.elvishew:xlog:1.11.1'
     implementation 'io.noties.markwon:core:4.6.2'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation('androidx.test.espresso:espresso-core:3.6.1', {
