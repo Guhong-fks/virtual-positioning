@@ -57,3 +57,5 @@ desktop/dist-electron/
 desktop/dist-test/
 desktop/release/
 desktop/out/
+!desktop/build/
+!desktop/build/**
