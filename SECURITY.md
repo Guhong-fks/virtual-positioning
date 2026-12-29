@@ -2,56 +2,48 @@
 
 ## 支持的版本 / Supported Versions
 
-如果您当前正在使用一个不受支持的版本，请先升级到一个受支持的新版本。新版本可能已经修复了您发现的安全问题！
+如果您当前使用的是旧版本，请先升级到最新维护版本后再验证问题，新版本可能已经修复相关安全隐患。
 
-If you are using an old unsupported version, please update to an new supported version. Maybe the new version has fixed the vulnerability!
+If you are using an older version, please update to the latest supported release first, as the issue may already be resolved.
 
-| Version | Supported          |
+| Version | Supported |
 | ------- | ------------------ |
-| 1.10.x   | :white_check_mark: |
-| < 1.10   | :x:                |
+| 2.x (LumiLoc) | :white_check_mark: |
+| < 2.0 (Legacy) | :x: |
+
+## 使用与隐私安全提醒 / Privacy & Security Notes
+
+- 请勿在公开 Issue、PR 或分享文件中包含个人敏感位置（如家庭住址）、高德 Web 服务 API Key、`local.properties` 或签名证书（`.jks` / `.keystore`）及其密码。
+- Please do not include sensitive personal locations, API keys, `local.properties`, or signing keystores/passwords in public issues, pull requests, or shared logs/GPX files.
 
 ## 报告漏洞 / Reporting a Vulnerability
 
-团队和社区非常重视影梭中的安全问题。感谢您为负责任地披露您的发现所做的努力。
+我们非常重视 **LumiLoc（浮光）** 的安全性。如果您发现了任何安全漏洞，请**不要**直接在公开 Issue 中披露，请前往本仓库（https://github.com/Guhong-fks/virtual-positioning ）顶部的 **Security → Advisories → Report a vulnerability** 提交私密漏洞报告。
 
-The team and community take security issues in GoGoGo seriously. We appreciate your efforts to responsibly disclose your findings. 
+We take security issues in **LumiLoc** seriously. Please do **not** open a public issue for security vulnerabilities; instead, report them via GitHub Private Vulnerability Reporting under the **Security → Advisories** tab of this repository (https://github.com/Guhong-fks/virtual-positioning).
 
-如果您发现了任何安全漏洞，请通过 GitHub 私密漏洞报告（https://github.com/ZCShou/GoGoGo/security/advisories/new）提交。报告标题为 `[SECURITY][影梭] xxxxx`, 内容格式如下所示：
+报告标题建议为 `[SECURITY][LumiLoc] 简短描述`，内容可参考以下格式：
 
-To report a security issue, please use GitHub private vulnerability reporting (https://github.com/ZCShou/GoGoGo/security/advisories/new). The title should be `[SECURITY][GoGoGo] xxxxx` and content are as below:
-```
-### 漏洞描述 / Vulnerability description
+```markdown
+### 漏洞描述 / Vulnerability Description
 
-
-
-<!-- 请在上方详细地描述漏洞，然后删除该注释。  -->
-<!-- Please describe the vulnerability in detail above, then delete this comment. -->
+<!-- 请描述安全问题及潜在影响 / Describe the vulnerability and potential impact -->
 
 ### 版本信息 / Version Info
 
-- 影梭版本 / GoGoGo Version : 
-- 系统版本 / OS Version : 
-
-<!-- 请在上方描述出问题的影梭版本及使用的系统版本，然后删除该注释。 -->
-<!-- Please describe version of GoGoGo and used OS above, then delete this comment. -->
+- LumiLoc 版本 / LumiLoc Version:
+- Android 系统版本 / Android Version:
 
 ### 复现步骤 / Steps to Reproduce
 
-1. 
-2. 
+1.
+2.
 
-<!-- 请在上方描述如何复现该问题，然后删除该注释。 -->
-<!-- Please describe how to reproduce the bug, then delete this comment. -->
+### 修复建议 / Suggested Fix (Optional)
 
-### 如何修复 / How to fix
-
-
-
-<!-- 如果您有对应的修复方法，请在上方描述你的方法，然后删除该注释。欢迎直接提交一个 PR。 -->
-<!-- If you know how to fix, please describe your method above, then delete this comment. Welcome to submit a PR. -->
+<!-- 如有修复思路或补丁欢迎一并说明 / Optional fix suggestion or PR -->
 ```
 
-我们将努力尽快做出回复。感谢您的贡献！
+收到报告后我们会尽快核查并回复。感谢您帮助提升项目安全性！
 
-We'll endeavor to respond quickly. Thanks for your contribution.
+We will review and respond as soon as possible. Thank you for helping keep the project safe!
