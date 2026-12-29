@@ -15,13 +15,15 @@
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/floating_search_bar"
         android:layout_width="match_parent"
-        android:layout_height="50dp"
+        android:layout_height="52dp"
         android:layout_gravity="top"
         android:layout_marginHorizontal="14dp"
         android:layout_marginTop="12dp"
-        app:cardCornerRadius="25dp"
-        app:cardElevation="6dp"
-        app:strokeWidth="0dp">
+        app:cardBackgroundColor="@color/surface_card"
+        app:cardCornerRadius="26dp"
+        app:cardElevation="7dp"
+        app:strokeColor="@color/card_stroke"
+        app:strokeWidth="1dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -36,7 +38,8 @@
                 android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/nav_drawer_open"
-                app:srcCompat="@drawable/ic_menu_hamburger" />
+                app:srcCompat="@drawable/ic_menu_hamburger"
+                app:tint="@color/brand_tint" />
 
             <EditText
                 android:id="@+id/et_map_search"
@@ -49,6 +52,8 @@
                 android:inputType="text"
                 android:maxLines="1"
                 android:paddingHorizontal="6dp"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary"
                 android:textSize="14sp" />
 
             <TextView
@@ -60,7 +65,7 @@
                 android:gravity="center"
                 android:paddingHorizontal="10dp"
                 android:text="● 待机"
-                android:textColor="#64748B"
+                android:textColor="@color/text_secondary"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -71,34 +76,39 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:layout_marginTop="74dp"
+        android:layout_marginTop="76dp"
         android:layout_marginEnd="14dp"
         android:gravity="center_horizontal"
         android:orientation="vertical">
 
-        <!-- 图层切换独立圆角按钮 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="44dp"
             android:layout_height="44dp"
-            app:cardCornerRadius="14dp"
-            app:cardElevation="5dp">
+            app:cardBackgroundColor="@color/surface_card"
+            app:cardCornerRadius="15dp"
+            app:cardElevation="6dp"
+            app:strokeColor="@color/card_stroke"
+            app:strokeWidth="1dp">
 
             <ImageButton
                 android:id="@+id/btn_map_layer"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="切换标准/卫星地图"
-                app:srcCompat="@drawable/ic_layers" />
+                android:contentDescription="切换标准/卫星/OSM 地图"
+                app:srcCompat="@drawable/ic_layers"
+                app:tint="@color/brand_tint" />
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 定位居中 / 跟随按钮 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="44dp"
             android:layout_height="44dp"
             android:layout_marginTop="10dp"
-            app:cardCornerRadius="14dp"
-            app:cardElevation="5dp">
+            app:cardBackgroundColor="@color/surface_card"
+            app:cardCornerRadius="15dp"
+            app:cardElevation="6dp"
+            app:strokeColor="@color/card_stroke"
+            app:strokeWidth="1dp">
 
             <ImageButton
                 android:id="@+id/cur_position"
@@ -107,16 +117,18 @@
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cur_position"
                 app:srcCompat="@drawable/ic_home_position"
-                app:tint="@color/colorPrimary" />
+                app:tint="@color/brand_tint" />
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 缩放合并胶囊 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="44dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            app:cardCornerRadius="14dp"
-            app:cardElevation="5dp">
+            app:cardBackgroundColor="@color/surface_card"
+            app:cardCornerRadius="15dp"
+            app:cardElevation="6dp"
+            app:strokeColor="@color/card_stroke"
+            app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -130,13 +142,13 @@
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/zoom_in"
                     app:srcCompat="@drawable/ic_zoom_in"
-                    app:tint="@color/colorPrimary" />
+                    app:tint="@color/brand_tint" />
 
                 <View
                     android:layout_width="24dp"
                     android:layout_height="1dp"
                     android:layout_gravity="center_horizontal"
-                    android:background="#1A64748B" />
+                    android:background="@color/card_stroke" />
 
                 <ImageButton
                     android:id="@+id/zoom_out"
@@ -145,7 +157,7 @@
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/zoom_out"
                     app:srcCompat="@drawable/ic_zoom_out"
-                    app:tint="@color/colorPrimary" />
+                    app:tint="@color/brand_tint" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
@@ -158,8 +170,11 @@
         android:layout_gravity="bottom"
         android:layout_marginHorizontal="14dp"
         android:layout_marginBottom="14dp"
-        app:cardCornerRadius="22dp"
-        app:cardElevation="10dp">
+        app:cardBackgroundColor="@color/surface_card"
+        app:cardCornerRadius="24dp"
+        app:cardElevation="10dp"
+        app:strokeColor="@color/card_stroke"
+        app:strokeWidth="1dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -167,7 +182,6 @@
             android:orientation="vertical"
             android:padding="16dp">
 
-            <!-- 顶行：单行标签 + 快捷操作 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -182,7 +196,7 @@
                     android:gravity="center"
                     android:paddingHorizontal="10dp"
                     android:text="单点选点"
-                    android:textColor="#0F766E"
+                    android:textColor="@color/brand_tint"
                     android:textSize="11sp"
                     android:textStyle="bold" />
 
@@ -201,6 +215,7 @@
                     android:minWidth="0dp"
                     android:paddingHorizontal="10dp"
                     android:text="收藏记录"
+                    android:textColor="@color/brand_tint"
                     android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -213,10 +228,10 @@
                     android:minWidth="0dp"
                     android:paddingHorizontal="10dp"
                     android:text="输坐标"
+                    android:textColor="@color/brand_tint"
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <!-- 地点名 + 一键复制 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -237,6 +252,7 @@
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="轻触地图任意位置选点"
+                        android:textColor="@color/text_primary"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -244,10 +260,10 @@
                         android:id="@+id/tv_single_coords"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:alpha="0.68"
+                        android:layout_marginTop="3dp"
                         android:fontFamily="monospace"
                         android:text="WGS84: -- , --"
+                        android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
 
@@ -258,10 +274,9 @@
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="复制坐标"
                     app:srcCompat="@drawable/ic_copy"
-                    app:tint="#64748B" />
+                    app:tint="@color/text_secondary" />
             </LinearLayout>
 
-            <!-- 主操作按钮行 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -276,8 +291,10 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:text="启动单点定位"
+                    android:textColor="@color/white"
                     android:textSize="14sp"
                     android:textStyle="bold"
+                    app:backgroundTint="@color/colorPrimary"
                     app:cornerRadius="14dp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -289,11 +306,11 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:text="停止"
-                    android:textColor="#E11D48"
+                    android:textColor="@color/danger_accent"
                     android:textSize="14sp"
                     android:visibility="gone"
                     app:cornerRadius="14dp"
-                    app:strokeColor="#E11D48" />
+                    app:strokeColor="@color/danger_accent" />
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
@@ -307,8 +324,11 @@
         android:layout_marginHorizontal="14dp"
         android:layout_marginBottom="14dp"
         android:visibility="gone"
-        app:cardCornerRadius="22dp"
-        app:cardElevation="10dp">
+        app:cardBackgroundColor="@color/surface_card"
+        app:cardCornerRadius="24dp"
+        app:cardElevation="10dp"
+        app:strokeColor="@color/card_stroke"
+        app:strokeWidth="1dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -316,7 +336,6 @@
             android:orientation="vertical"
             android:padding="16dp">
 
-            <!-- 指标概览条 + 路线库按钮 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -332,13 +351,13 @@
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_weight="0.8"
+                        android:layout_weight="0.75"
                         android:orientation="vertical">
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:alpha="0.6"
                             android:text="节点"
+                            android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
                         <TextView
                             android:id="@+id/tv_route_nodes"
@@ -346,6 +365,7 @@
                             android:layout_height="wrap_content"
                             android:singleLine="true"
                             android:text="0"
+                            android:textColor="@color/text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -358,8 +378,8 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:alpha="0.6"
                             android:text="总距离"
+                            android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
                         <TextView
                             android:id="@+id/tv_route_dist"
@@ -367,6 +387,7 @@
                             android:layout_height="wrap_content"
                             android:singleLine="true"
                             android:text="0.00 km"
+                            android:textColor="@color/text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -374,13 +395,13 @@
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1.55"
+                        android:layout_weight="1.5"
                         android:orientation="vertical">
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:alpha="0.6"
                             android:text="预计耗时"
+                            android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
                         <TextView
                             android:id="@+id/tv_route_eta"
@@ -388,6 +409,7 @@
                             android:layout_height="wrap_content"
                             android:singleLine="true"
                             android:text="0分0秒"
+                            android:textColor="@color/text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -403,6 +425,7 @@
                     android:minWidth="0dp"
                     android:paddingHorizontal="8dp"
                     android:text="吸附道路"
+                    android:textColor="@color/brand_tint"
                     android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -415,10 +438,10 @@
                     android:minWidth="0dp"
                     android:paddingHorizontal="8dp"
                     android:text="路线库"
+                    android:textColor="@color/brand_tint"
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <!-- 实时移动位置遥测与进度条 -->
             <LinearLayout
                 android:id="@+id/route_live_strip"
                 android:layout_width="match_parent"
@@ -443,6 +466,7 @@
                         android:fontFamily="monospace"
                         android:singleLine="true"
                         android:text="轻触地图添加起点与途经点"
+                        android:textColor="@color/text_primary"
                         android:textSize="11sp" />
 
                     <TextView
@@ -466,10 +490,9 @@
                     android:layout_marginTop="6dp"
                     android:max="1000"
                     android:progress="0"
-                    android:progressTint="#059669" />
+                    android:progressTint="#10B981" />
             </LinearLayout>
 
-            <!-- 分段式速度选择器 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="36dp"
@@ -497,6 +520,7 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:text="跑步 3.6"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <TextView
@@ -506,10 +530,10 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:text="骑行 10.0"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <!-- 主控制与编辑栏 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -524,8 +548,10 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:text="开始移动"
+                    android:textColor="@color/white"
                     android:textSize="13sp"
                     android:textStyle="bold"
+                    app:backgroundTint="@color/colorPrimary"
                     app:cornerRadius="12dp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -539,11 +565,11 @@
                     android:insetBottom="0dp"
                     android:paddingHorizontal="2dp"
                     android:text="停止"
-                    android:textColor="#E11D48"
+                    android:textColor="@color/danger_accent"
                     android:textSize="12sp"
                     android:visibility="gone"
                     app:cornerRadius="12dp"
-                    app:strokeColor="#E11D48" />
+                    app:strokeColor="@color/danger_accent" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_route_undo"
@@ -556,8 +582,10 @@
                     android:insetBottom="0dp"
                     android:paddingHorizontal="2dp"
                     android:text="撤销"
+                    android:textColor="@color/text_primary"
                     android:textSize="12sp"
-                    app:cornerRadius="12dp" />
+                    app:cornerRadius="12dp"
+                    app:strokeColor="@color/card_stroke" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_route_clear"
@@ -570,8 +598,10 @@
                     android:insetBottom="0dp"
                     android:paddingHorizontal="2dp"
                     android:text="清空"
+                    android:textColor="@color/text_primary"
                     android:textSize="12sp"
-                    app:cornerRadius="12dp" />
+                    app:cornerRadius="12dp"
+                    app:strokeColor="@color/card_stroke" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_route_save"
@@ -584,8 +614,10 @@
                     android:insetBottom="0dp"
                     android:paddingHorizontal="2dp"
                     android:text="保存"
+                    android:textColor="@color/text_primary"
                     android:textSize="12sp"
-                    app:cornerRadius="12dp" />
+                    app:cornerRadius="12dp"
+                    app:strokeColor="@color/card_stroke" />
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

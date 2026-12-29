@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="colorPrimary">#FF0F766E</color>
-    <color name="colorPrimaryDark">#FF115E59</color>
-    <color name="colorAccent">#FF0D9488</color>
+    <color name="colorPrimaryDark">#FF0B1324</color>
+    <color name="colorAccent">#FF14B8A6</color>
+
+    <!-- LumiLoc Semantic Light Palette -->
+    <color name="bg_window">#FFF3F6F8</color>
+    <color name="surface_card">#FFFFFFFF</color>
+    <color name="surface_subtle">#FFEEF2F6</color>
+    <color name="card_stroke">#FFE2E8F0</color>
+    <color name="text_primary">#FF0F172A</color>
+    <color name="text_secondary">#FF64748B</color>
+    <color name="nav_bar_bg">#FFFFFFFF</color>
+    <color name="brand_tint">#FF0F766E</color>
+    <color name="danger_accent">#FFE11D48</color>
 
     <color name="white">#ffffff</color> <!-- 白色 -->
     <color name="ivory">#fffff0</color> <!-- 象牙色 -->
