@@ -42,8 +42,8 @@ android {
         applicationId "com.guhong.lumiloc"
         minSdkVersion 27
         targetSdkVersion 35
-        versionCode 2210
-        versionName '2.2.1'
+        versionCode 2220
+        versionName '2.2.2'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += ['zh', 'zh-rCN', 'en', 'en-rUS']
     }

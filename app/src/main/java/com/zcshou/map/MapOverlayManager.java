@@ -194,6 +194,9 @@ public class MapOverlayManager {
             }
             mRoutePolyline = new Polyline(mMapView);
             mRoutePolyline.setPoints(lineGeoPoints);
+            // 禁用 osmdroid Polyline 默认空白气泡弹窗，并将点击透传给地图（便于在路线附近或折返时继续加点）
+            mRoutePolyline.setInfoWindow(null);
+            mRoutePolyline.setOnClickListener((polyline, mapView, eventPos) -> false);
             Paint paint = mRoutePolyline.getOutlinePaint();
             paint.setColor(Color.parseColor(isSnapped ? "#0D9488" : "#0284C7"));
             paint.setStrokeWidth(isSnapped ? 12f : 9f);
