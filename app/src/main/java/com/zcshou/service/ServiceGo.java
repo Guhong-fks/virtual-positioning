@@ -91,6 +91,7 @@ public class ServiceGo extends Service {
     private int mRouteSegIndex = 0;
     private double mRouteSegDist = 0.0;
     private double mRouteSpeed = 1.2;
+    private volatile String mActiveSpeedModeKey = JoyStick.SPEED_MODE_WALK;
     private long mLastTickElapsedMs = 0L;
 
     private static final int HANDLER_MSG_ID = 0;
@@ -128,10 +129,15 @@ public class ServiceGo extends Service {
 
     private final ServiceGoBinder mBinder = new ServiceGoBinder();
     private volatile LocationUpdateListener mLocationListener;
+    private volatile SpeedModeListener mSpeedModeListener;
 
     public interface LocationUpdateListener {
         void onLocationUpdated(double wgsLat, double wgsLng, double alt, float bearing,
                                double speedMps, double routeProgress, boolean routePlaying);
+    }
+
+    public interface SpeedModeListener {
+        void onSpeedModeChanged(String speedModeKey, double speedMps);
     }
 
     @Override
@@ -179,6 +185,7 @@ public class ServiceGo extends Service {
                 mCurAlt = parseDouble(mPrefs.getString("setting_altitude", "55.0"), 55.0);
             }
             mRouteLoop = mPrefs.getBoolean("setting_route_loop", false);
+            mRouteSpeed = Math.max(0.2, readConfiguredSpeed(mActiveSpeedModeKey));
         }
 
         mRandomOffsetEnabled = mPrefs.getBoolean("setting_random_offset", false);
@@ -186,6 +193,16 @@ public class ServiceGo extends Service {
         mLonMaxOffsetMeters = Math.max(0.0, parseDouble(mPrefs.getString("setting_lon_max_offset", "3.0"), 3.0));
         mAltRandomOffsetMeters = Math.max(0.0, parseDouble(mPrefs.getString("setting_alt_random_offset", "1.5"), 1.5));
         mSpeedJitterPercent = Math.max(0.0, Math.min(50.0, parseDouble(mPrefs.getString("setting_speed_jitter", "10.0"), 10.0)));
+    }
+
+    private double readConfiguredSpeed(String modeKey) {
+        if (mPrefs == null) return 1.2;
+        if (JoyStick.SPEED_MODE_RUN.equals(modeKey)) {
+            return parseDouble(mPrefs.getString("setting_run", "3.6"), 3.6);
+        } else if (JoyStick.SPEED_MODE_BIKE.equals(modeKey)) {
+            return parseDouble(mPrefs.getString("setting_bike", "10.0"), 10.0);
+        }
+        return parseDouble(mPrefs.getString("setting_walk", "1.2"), 1.2);
     }
 
     private void initAllProviders() {
@@ -245,6 +262,7 @@ public class ServiceGo extends Service {
         sIsRunning = false;
         isStop = true;
         mLocationListener = null;
+        mSpeedModeListener = null;
 
         if (mPrefs != null) {
             mPrefs.unregisterOnSharedPreferenceChangeListener(mPrefListener);
@@ -332,7 +350,6 @@ public class ServiceGo extends Service {
                 synchronized (mStateLock) {
                     mSpeed = speed;
                     if (speed > 0.0) {
-                        mRouteSpeed = speed;
                         mCurLng += disLng / (111.320 * Math.max(0.01, Math.cos(Math.toRadians(Math.abs(mCurLat)))));
                         mCurLat += disLat / 110.574;
                         mCurBea = normalizeBearing((float) angle);
@@ -350,9 +367,66 @@ public class ServiceGo extends Service {
                     mCurAlt = alt;
                     mSpeed = 0.0;
                 }
+                updateJoyStickRouteState();
+            }
+
+            @Override
+            public void onSpeedModeChanged(String speedModeKey, double speedMps) {
+                double safeSpeed = Math.max(0.2, speedMps);
+                synchronized (mStateLock) {
+                    mActiveSpeedModeKey = speedModeKey;
+                    mRouteSpeed = safeSpeed;
+                    if (mRoutePlaying) {
+                        mSpeed = safeSpeed;
+                    }
+                }
+                SpeedModeListener listener = mSpeedModeListener;
+                if (listener != null) {
+                    listener.onSpeedModeChanged(speedModeKey, safeSpeed);
+                }
+            }
+
+            @Override
+            public void onToggleRoutePause() {
+                boolean nowPlaying;
+                boolean changed = false;
+                synchronized (mStateLock) {
+                    if (mRoutePlaying) {
+                        mRoutePlaying = false;
+                        mRoutePaused = true;
+                        mSpeed = 0.0;
+                        nowPlaying = false;
+                        changed = true;
+                    } else if (mRoutePaused && mRoutePoints.size() >= 2 && mRouteSegIndex < mRoutePoints.size() - 1) {
+                        mLastTickElapsedMs = SystemClock.elapsedRealtime();
+                        mRoutePlaying = true;
+                        mRoutePaused = false;
+                        nowPlaying = true;
+                        changed = true;
+                    } else {
+                        nowPlaying = false;
+                    }
+                }
+                if (changed) {
+                    updateJoyStickRouteState();
+                    notifyLocationListener(mCurLat, mCurLng, mCurAlt);
+                    com.zcshou.utils.GoUtils.DisplayToast(ServiceGo.this,
+                            nowPlaying ? "已继续路线移动" : "已暂停路线移动");
+                }
             }
         });
         mJoyStick.show();
+    }
+
+    private void updateJoyStickRouteState() {
+        if (mJoyStick == null) return;
+        boolean active;
+        boolean playing;
+        synchronized (mStateLock) {
+            active = mRoutePoints.size() >= 2 && (mRoutePlaying || mRoutePaused);
+            playing = mRoutePlaying;
+        }
+        mJoyStick.setRouteState(active, playing);
     }
 
     private void stepRoutePlayback(double dtSec) {
@@ -404,6 +478,7 @@ public class ServiceGo extends Service {
                     mRoutePaused = false;
                     mRouteSegIndex = segIdx;
                     mRouteSegDist = 0.0;
+                    updateJoyStickRouteState();
                     return;
                 }
             }
@@ -681,6 +756,28 @@ public class ServiceGo extends Service {
             }
         }
 
+        public void setSpeedModeListener(SpeedModeListener listener) {
+            mSpeedModeListener = listener;
+        }
+
+        public String getActiveSpeedModeKey() {
+            return mActiveSpeedModeKey;
+        }
+
+        public void setSpeedMode(String speedModeKey, double speedMps) {
+            double safeSpeed = Math.max(0.2, speedMps);
+            synchronized (mStateLock) {
+                mActiveSpeedModeKey = speedModeKey;
+                mRouteSpeed = safeSpeed;
+                if (mRoutePlaying) {
+                    mSpeed = safeSpeed;
+                }
+            }
+            if (mJoyStick != null) {
+                mJoyStick.setSpeedMode(speedModeKey);
+            }
+        }
+
         public double[] getCurrentLocation() {
             synchronized (mStateLock) {
                 return new double[]{mCurLat, mCurLng, mCurAlt, mCurBea, mSpeed};
@@ -704,6 +801,7 @@ public class ServiceGo extends Service {
             if (mJoyStick != null) {
                 mJoyStick.setCurrentPosition(mCurLng, mCurLat, mCurAlt);
             }
+            updateJoyStickRouteState();
         }
 
         public void startRoute(List<RoutePoint> points, double speedMps, boolean loop) {
@@ -727,6 +825,7 @@ public class ServiceGo extends Service {
             if (mJoyStick != null) {
                 mJoyStick.setCurrentPosition(mCurLng, mCurLat, mCurAlt);
             }
+            updateJoyStickRouteState();
         }
 
         public void setRouteSpeed(double speedMps) {
@@ -743,6 +842,8 @@ public class ServiceGo extends Service {
                     mSpeed = 0.0;
                 }
             }
+            updateJoyStickRouteState();
+            notifyLocationListener(mCurLat, mCurLng, mCurAlt);
         }
 
         public void resumeRoute() {
@@ -753,6 +854,8 @@ public class ServiceGo extends Service {
                     mRoutePaused = false;
                 }
             }
+            updateJoyStickRouteState();
+            notifyLocationListener(mCurLat, mCurLng, mCurAlt);
         }
 
         public void stopRoute() {
@@ -763,6 +866,7 @@ public class ServiceGo extends Service {
                 mRouteSegDist = 0.0;
                 mSpeed = 0.0;
             }
+            updateJoyStickRouteState();
         }
 
         public boolean isRoutePlaying() {

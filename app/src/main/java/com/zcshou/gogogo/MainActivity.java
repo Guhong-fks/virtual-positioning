@@ -142,6 +142,19 @@ public class MainActivity extends BaseActivity {
     private final Handler mUiHandler = new Handler(Looper.getMainLooper());
     private final Runnable mAutoSnapRunnable = this::executeRoadSnap;
 
+    private final ServiceGo.SpeedModeListener mServiceSpeedModeListener =
+            (speedModeKey, speedMps) -> runOnUiThread(() -> {
+                if (speedModeKey != null && !speedModeKey.equals(mActiveSpeedKey)) {
+                    mActiveSpeedKey = speedModeKey;
+                    updateSpeedButtonLabels();
+                    if (mCurrentPage == PAGE_ROUTE) {
+                        renderRouteOnMap();
+                    }
+                } else {
+                    updateSpeedButtonLabels();
+                }
+            });
+
     private final ServiceGo.LocationUpdateListener mLiveLocationListener =
             (wgsLat, wgsLng, alt, bearing, speedMps, routeProgress, routePlaying) -> runOnUiThread(() -> {
                 mLiveWgsLat = wgsLat;
@@ -149,12 +162,13 @@ public class MainActivity extends BaseActivity {
                 mOverlayManager.updateLivePositionMarker(wgsLat, wgsLng, bearing);
 
                 if (mCurrentPage == PAGE_ROUTE) {
+                    boolean routePaused = mServiceBinder != null && mServiceBinder.isRoutePaused();
                     int pct = (int) Math.round(routeProgress * 100.0);
                     mMapBinding.progressRoute.setProgress((int) Math.round(routeProgress * 1000.0));
                     mMapBinding.tvRouteLiveTelemetry.setText(String.format(Locale.US,
                             "%s %d%% · %.1fm/s · %.5f, %.5f",
-                            routePlaying ? "移动中" : "已定位", pct, speedMps, wgsLat, wgsLng));
-                    mMapBinding.btnRoutePlay.setText(routePlaying ? "暂停移动" : "开始移动");
+                            routePlaying ? "移动中" : (routePaused ? "已暂停" : "已定位"), pct, speedMps, wgsLat, wgsLng));
+                    mMapBinding.btnRoutePlay.setText(routePlaying ? "暂停移动" : (routePaused ? "继续移动" : "开始移动"));
                     mMapBinding.btnRouteStop.setVisibility(isMockServStart ? View.VISIBLE : View.GONE);
                     if (routePlaying && mFollowCamera) {
                         mOverlayManager.animateToWgs(wgsLat, wgsLng);
@@ -278,6 +292,7 @@ public class MainActivity extends BaseActivity {
         mSearchService.cancelAll();
         if (mServiceBinder != null) {
             mServiceBinder.setLocationUpdateListener(null);
+            mServiceBinder.setSpeedModeListener(null);
         }
         if (mServiceBound) {
             try {
@@ -299,10 +314,17 @@ public class MainActivity extends BaseActivity {
                 mServiceBound = true;
                 isMockServStart = ServiceGo.isRunning();
                 mServiceBinder.setLocationUpdateListener(mLiveLocationListener);
+                mServiceBinder.setSpeedModeListener(mServiceSpeedModeListener);
                 if (mPendingStartRoute) {
                     mPendingStartRoute = false;
+                    mServiceBinder.setSpeedMode(mActiveSpeedKey, getActiveRouteSpeed());
                     startCurrentRoutePlayback();
                 } else {
+                    String serviceMode = mServiceBinder.getActiveSpeedModeKey();
+                    if (serviceMode != null && !serviceMode.isEmpty()) {
+                        mActiveSpeedKey = serviceMode;
+                        updateSpeedButtonLabels();
+                    }
                     double[] cur = mServiceBinder.getCurrentLocation();
                     mLiveWgsLat = cur[0];
                     mLiveWgsLng = cur[1];
@@ -614,6 +636,7 @@ public class MainActivity extends BaseActivity {
     private void stopGoLocation() {
         if (mServiceBinder != null) {
             mServiceBinder.setLocationUpdateListener(null);
+            mServiceBinder.setSpeedModeListener(null);
             mServiceBinder.stopRoute();
         }
         if (mServiceBound) {
@@ -941,6 +964,7 @@ public class MainActivity extends BaseActivity {
         if (mServiceBinder == null || effective.size() < 2) return;
         double speed = getActiveRouteSpeed();
         boolean loop = sharedPreferences.getBoolean("setting_route_loop", false);
+        mServiceBinder.setSpeedMode(mActiveSpeedKey, speed);
         mServiceBinder.startRoute(effective, speed, loop);
         mMapBinding.btnRoutePlay.setText("暂停移动");
         updateStatusIndicators();
@@ -952,7 +976,7 @@ public class MainActivity extends BaseActivity {
         boolean isBike = "setting_bike".equals(prefKey);
         mActiveSpeedKey = prefKey;
         updateSpeedButtonLabels();
-        if (mServiceBinder != null) mServiceBinder.setRouteSpeed(getActiveRouteSpeed());
+        if (mServiceBinder != null) mServiceBinder.setSpeedMode(mActiveSpeedKey, getActiveRouteSpeed());
         if (mSnapToRoadEnabled && mRouteWaypoints.size() >= 2 && wasBike != isBike) {
             mSnappedRoutePoints.clear();
             mSnappedProviderLabel = "";

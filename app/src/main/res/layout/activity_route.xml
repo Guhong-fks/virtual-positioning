@@ -6,6 +6,25 @@
     android:background="@color/bg_window"
     android:orientation="vertical">
 
+    <!-- 自适应状态栏安全区的现代化标题栏（兼容 Android 15+ Edge-to-Edge） -->
+    <LinearLayout
+        android:id="@+id/route_top_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/colorPrimary"
+        android:elevation="4dp"
+        android:orientation="vertical">
+
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/route_toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="?attr/actionBarSize"
+            android:theme="@style/AppTheme.AppBarOverlay"
+            app:navigationIconTint="@color/white"
+            app:title="@string/app_routes"
+            app:titleTextColor="@color/white" />
+    </LinearLayout>
+
     <!-- 顶部现代化筛选与操作卡片 -->
     <com.google.android.material.card.MaterialCardView
         android:layout_width="match_parent"

@@ -72,11 +72,13 @@ public class RouteActivity extends BaseActivity {
         mBinding = ActivityRouteBinding.inflate(getLayoutInflater());
         setContentView(mBinding.getRoot());
 
+        setSupportActionBar(mBinding.routeToolbar);
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
             actionBar.setDisplayHomeAsUpEnabled(true);
             actionBar.setTitle(R.string.app_routes);
         }
+        applySystemBarInsets(mBinding.routeTopBar, mBinding.routeRecyclerView, true);
 
         mRouteDb = new DataBaseRoute(getApplicationContext());
         mAdapter = new RouteAdapter();
@@ -406,7 +408,7 @@ public class RouteActivity extends BaseActivity {
             }
 
             holder.distance.setText(String.format(Locale.US, "%.2f km", r.totalDistance / 1000.0));
-            holder.meta.setText(String.format(Locale.US, "· %d 点 · %s",
+            holder.meta.setText(String.format(Locale.US, "· %d点 · %s",
                     r.points.size(), formatShortDate(r.timestamp)));
 
             holder.btnFav.setImageResource(r.favorite ? R.drawable.ic_star_filled : R.drawable.ic_star_outline);

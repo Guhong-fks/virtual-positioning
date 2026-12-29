@@ -67,17 +67,20 @@
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
-            android:label="@string/app_settings" />
+            android:label="@string/app_settings"
+            android:theme="@style/AppTheme.NoActionBar" />
 
         <activity
             android:name=".HistoryActivity"
             android:exported="false"
-            android:label="@string/app_history" />
+            android:label="@string/app_history"
+            android:theme="@style/AppTheme.NoActionBar" />
 
         <activity
             android:name=".RouteActivity"
             android:exported="false"
-            android:label="@string/app_routes" />
+            android:label="@string/app_routes"
+            android:theme="@style/AppTheme.NoActionBar" />
 
     </application>
 

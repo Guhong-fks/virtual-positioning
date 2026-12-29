@@ -58,7 +58,7 @@
     <string name="setting_walk_default">1.2</string>
     <string name="setting_run">跑步速度(米/秒)</string>
     <string name="setting_run_default">3.6</string>
-    <string name="setting_bike">驾驶速度(米/秒)</string>
+    <string name="setting_bike">骑行速度(米/秒)</string>
     <string name="setting_bike_default">10.0</string>
     <string name="setting_altitude">海拔高度(米)</string>
     <string name="setting_altitude_default">55.0</string>
@@ -153,7 +153,7 @@
     <string name="joystick_move">移动</string>
     <string name="joystick_walk">步行</string>
     <string name="joystick_run">跑步</string>
-    <string name="joystick_bike">自行车</string>
+    <string name="joystick_bike">骑行</string>
     <!-- 导航页 -->
     <string name="nav_drawer_open">打开导航菜单</string>
     <string name="nav_drawer_close">关闭导航菜单</string>

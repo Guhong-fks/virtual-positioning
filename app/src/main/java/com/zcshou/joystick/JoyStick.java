@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.PixelFormat;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.util.Log;
@@ -16,6 +18,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.SimpleAdapter;
@@ -45,9 +48,14 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class JoyStick extends View {
+    public static final String SPEED_MODE_WALK = "setting_walk";
+    public static final String SPEED_MODE_RUN = "setting_run";
+    public static final String SPEED_MODE_BIKE = "setting_bike";
+
     private static final int DivGo = 300;    /* 移动的时间间隔，单位 ms */
     private static final int WINDOW_TYPE_JOYSTICK = 0;
     private static final int WINDOW_TYPE_MAP = 1;
@@ -58,12 +66,15 @@ public class JoyStick extends View {
     private WindowManager mWindowManager;
     private int mCurWin = WINDOW_TYPE_JOYSTICK;
     private final LayoutInflater inflater;
-    private boolean isWalk;
+    private String mSpeedModeKey = SPEED_MODE_WALK;
     private ImageButton btnWalk;
-    private boolean isRun;
     private ImageButton btnRun;
-    private boolean isBike;
     private ImageButton btnBike;
+    private View mRouteToggleBtn;
+    private ImageView mRouteToggleIcon;
+    private TextView mRouteToggleText;
+    private RockerView mRockerView;
+    private ButtonView mButtonView;
     private JoyStickClickListener mListener;
 
     // 移动
@@ -77,6 +88,23 @@ public class JoyStick extends View {
     private double disLng = 0;
     private double disLat = 0;
     private final SharedPreferences sharedPreferences;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private final SharedPreferences.OnSharedPreferenceChangeListener mPrefListener = (prefs, key) -> {
+        if (SPEED_MODE_WALK.equals(key) || SPEED_MODE_RUN.equals(key) || SPEED_MODE_BIKE.equals(key)) {
+            if (mSpeedModeKey.equals(key)) {
+                mMainHandler.post(() -> {
+                    mSpeed = readSpeedForMode(mSpeedModeKey);
+                    if (mListener != null) {
+                        mListener.onSpeedModeChanged(mSpeedModeKey, mSpeed);
+                    }
+                });
+            }
+        } else if ("setting_joystick_size".equals(key)) {
+            mMainHandler.post(this::applyJoystickScale);
+        } else if ("setting_joystick_type".equals(key)) {
+            mMainHandler.post(this::applyJoystickType);
+        }
+    };
     /* 历史记录悬浮窗相关 */
     private FrameLayout mHistoryLayout;
     private final List<Map<String, Object>> mAllRecord = new ArrayList<>();
@@ -213,6 +241,8 @@ public class JoyStick extends View {
     }
 
     public void destroy() {
+        sharedPreferences.unregisterOnSharedPreferenceChangeListener(mPrefListener);
+        mMainHandler.removeCallbacksAndMessages(null);
         if (mTimer != null) {
             mTimer.cancel();
             mTimer.setListener(null);
@@ -268,32 +298,21 @@ public class JoyStick extends View {
             @Override
             public void onFinish() {
                 double dtSec = DivGo / 1000.0;
-                disLng = mSpeed * dtSec * mR * Math.cos(Math.toRadians(mAngle)) / 1000.0;
-                disLat = mSpeed * dtSec * mR * Math.sin(Math.toRadians(mAngle)) / 1000.0;
+                double effectiveSpeed = mSpeed * mR;
+                disLng = effectiveSpeed * dtSec * Math.cos(Math.toRadians(mAngle)) / 1000.0;
+                disLat = effectiveSpeed * dtSec * Math.sin(Math.toRadians(mAngle)) / 1000.0;
                 float bearing = ((90.0F - (float) mAngle) % 360.0F + 360.0F) % 360.0F;
                 if (mListener != null) {
-                    mListener.onMoveInfo(mSpeed, disLng, disLat, bearing);
+                    mListener.onMoveInfo(effectiveSpeed, disLng, disLat, bearing);
                 }
                 mTimer.start();
             }
         });
-        // 获取参数区设置的速度
-        try {
-            mSpeed = Double.parseDouble(sharedPreferences.getString("setting_walk", getResources().getString(R.string.setting_walk_default)));
-        } catch (NumberFormatException e) {  // GOOD: The exception is caught.
-            mSpeed = 1.2;
-        }
+        sharedPreferences.registerOnSharedPreferenceChangeListener(mPrefListener);
         mJoystickLayout = inflater.inflate(R.layout.joystick, null);
 
         /* 应用摇杆尺寸缩放 */
-        float joyScale = 1.0f;
-        try {
-            joyScale = Float.parseFloat(sharedPreferences.getString("setting_joystick_size", "1.0"));
-        } catch (NumberFormatException ignored) {
-            joyScale = 1.0f;
-        }
-        mJoystickLayout.setScaleX(joyScale);
-        mJoystickLayout.setScaleY(joyScale);
+        applyJoystickScale();
 
         /* 整个摇杆拖动事件处理 */
         mJoystickLayout.setOnTouchListener(new JoyStickOnTouchListener());
@@ -316,77 +335,146 @@ public class JoyStick extends View {
             }
         });
 
-        /* 步行按键的点击处理 */
+        /* 三种移动速度档位按键（步行 / 跑步 / 骑行）实时读取设置并双向同步 ServiceGo */
         btnWalk = mJoystickLayout.findViewById(R.id.joystick_walk);
-        btnWalk.setOnClickListener(v -> {
-            if (!isWalk) {
-                btnWalk.setColorFilter(getResources().getColor(R.color.colorAccent, mContext.getTheme()));
-                isWalk = true;
-                btnRun.setColorFilter(getResources().getColor(R.color.black, mContext.getTheme()));
-                isRun = false;
-                btnBike.setColorFilter(getResources().getColor(R.color.black, mContext.getTheme()));
-                isBike = false;
-                try {
-                    mSpeed = Double.parseDouble(sharedPreferences.getString("setting_walk", getResources().getString(R.string.setting_walk_default)));
-                } catch (NumberFormatException e) {  // GOOD: The exception is caught.
-                    mSpeed = 1.2;
-                }
-            }
-        });
-        /* 默认为步行 */
-        isWalk = true;
-        btnWalk.setColorFilter(getResources().getColor(R.color.colorAccent, mContext.getTheme()));
-        /* 跑步按键的点击处理 */
-        isRun = false;
         btnRun = mJoystickLayout.findViewById(R.id.joystick_run);
-        btnRun.setOnClickListener(v -> {
-            if (!isRun) {
-                btnRun.setColorFilter(getResources().getColor(R.color.colorAccent, mContext.getTheme()));
-                isRun = true;
-                btnWalk.setColorFilter(getResources().getColor(R.color.black, mContext.getTheme()));
-                isWalk = false;
-                btnBike.setColorFilter(getResources().getColor(R.color.black, mContext.getTheme()));
-                isBike = false;
-                try {
-                    mSpeed = Double.parseDouble(sharedPreferences.getString("setting_run", getResources().getString(R.string.setting_run_default)));
-                } catch (NumberFormatException e) {  // GOOD: The exception is caught.
-                    mSpeed = 3.6;
-                }
-            }
-        });
-        /* 自行车按键的点击处理 */
-        isBike = false;
         btnBike = mJoystickLayout.findViewById(R.id.joystick_bike);
-        btnBike.setOnClickListener(v -> {
-            if (!isBike) {
-                btnBike.setColorFilter(getResources().getColor(R.color.colorAccent, mContext.getTheme()));
-                isBike = true;
-                btnWalk.setColorFilter(getResources().getColor(R.color.black, mContext.getTheme()));
-                isWalk = false;
-                btnRun.setColorFilter(getResources().getColor(R.color.black, mContext.getTheme()));
-                isRun = false;
-                try {
-                    mSpeed = Double.parseDouble(sharedPreferences.getString("setting_bike", getResources().getString(R.string.setting_bike_default)));
-                } catch (NumberFormatException e) {  // GOOD: The exception is caught.
-                    mSpeed = 10.0;
+
+        btnWalk.setOnClickListener(v -> selectSpeedMode(SPEED_MODE_WALK, true, true));
+        btnRun.setOnClickListener(v -> selectSpeedMode(SPEED_MODE_RUN, true, true));
+        btnBike.setOnClickListener(v -> selectSpeedMode(SPEED_MODE_BIKE, true, true));
+        selectSpeedMode(SPEED_MODE_WALK, false, false);
+
+        /* 路线移动模式专属：暂停/继续按钮 */
+        mRouteToggleBtn = mJoystickLayout.findViewById(R.id.joystick_route_toggle);
+        mRouteToggleIcon = mJoystickLayout.findViewById(R.id.iv_joystick_route_toggle);
+        mRouteToggleText = mJoystickLayout.findViewById(R.id.tv_joystick_route_toggle);
+        if (mRouteToggleBtn != null) {
+            mRouteToggleBtn.setOnClickListener(v -> {
+                if (mListener != null) {
+                    mListener.onToggleRoutePause();
                 }
-            }
-        });
-        /* 方向键点击处理 */
-        RockerView rckView = mJoystickLayout.findViewById(R.id.joystick_rocker);
-        rckView.setListener(this::processDirection);
+            });
+        }
 
         /* 方向键点击处理 */
-        ButtonView btnView = mJoystickLayout.findViewById(R.id.joystick_button);
-        btnView.setListener(this::processDirection);
+        mRockerView = mJoystickLayout.findViewById(R.id.joystick_rocker);
+        mRockerView.setListener(this::processDirection);
+
+        /* 方向键点击处理 */
+        mButtonView = mJoystickLayout.findViewById(R.id.joystick_button);
+        mButtonView.setListener(this::processDirection);
 
         /* 这里用来决定摇杆类型 */
-        if (sharedPreferences.getString("setting_joystick_type", "0").equals("0")) {
-            rckView.setVisibility(VISIBLE);
-            btnView.setVisibility(GONE);
+        applyJoystickType();
+    }
+
+    public void setSpeedMode(String speedModeKey) {
+        if (speedModeKey == null) return;
+        mMainHandler.post(() -> selectSpeedMode(speedModeKey, false, false));
+    }
+
+    /**
+     * 更新悬浮窗路线暂停/继续按钮可见性与文案（仅在路线模式活跃时显示）
+     */
+    public void setRouteState(boolean active, boolean playing) {
+        mMainHandler.post(() -> {
+            if (mRouteToggleBtn == null) return;
+            if (!active) {
+                mRouteToggleBtn.setVisibility(GONE);
+                return;
+            }
+            mRouteToggleBtn.setVisibility(VISIBLE);
+            if (playing) {
+                mRouteToggleBtn.setBackgroundResource(R.drawable.bg_joystick_pause_idle);
+                if (mRouteToggleIcon != null) mRouteToggleIcon.setImageResource(R.drawable.ic_pause);
+                if (mRouteToggleText != null) {
+                    mRouteToggleText.setText("暂停");
+                    mRouteToggleText.setTextColor(ContextCompat.getColor(mContext, R.color.colorPrimary));
+                }
+            } else {
+                mRouteToggleBtn.setBackgroundResource(R.drawable.bg_joystick_pause_active);
+                if (mRouteToggleIcon != null) mRouteToggleIcon.setImageResource(R.drawable.ic_play);
+                if (mRouteToggleText != null) {
+                    mRouteToggleText.setText("继续");
+                    mRouteToggleText.setTextColor(ContextCompat.getColor(mContext, R.color.white));
+                }
+            }
+        });
+    }
+
+    public String getSpeedModeKey() {
+        return mSpeedModeKey;
+    }
+
+    public double getCurrentSpeedMps() {
+        return mSpeed;
+    }
+
+    private void selectSpeedMode(String modeKey, boolean notifyListener, boolean showToast) {
+        if (!SPEED_MODE_WALK.equals(modeKey) && !SPEED_MODE_RUN.equals(modeKey) && !SPEED_MODE_BIKE.equals(modeKey)) {
+            modeKey = SPEED_MODE_WALK;
+        }
+        mSpeedModeKey = modeKey;
+        mSpeed = readSpeedForMode(modeKey);
+
+        int activeColor = getResources().getColor(R.color.colorAccent, mContext.getTheme());
+        int idleColor = getResources().getColor(R.color.black, mContext.getTheme());
+        if (btnWalk != null) btnWalk.setColorFilter(SPEED_MODE_WALK.equals(modeKey) ? activeColor : idleColor);
+        if (btnRun != null) btnRun.setColorFilter(SPEED_MODE_RUN.equals(modeKey) ? activeColor : idleColor);
+        if (btnBike != null) btnBike.setColorFilter(SPEED_MODE_BIKE.equals(modeKey) ? activeColor : idleColor);
+
+        if (notifyListener && mListener != null) {
+            mListener.onSpeedModeChanged(mSpeedModeKey, mSpeed);
+        }
+        if (showToast) {
+            String label = SPEED_MODE_BIKE.equals(modeKey) ? "骑行"
+                    : (SPEED_MODE_RUN.equals(modeKey) ? "跑步" : "步行");
+            GoUtils.DisplayToast(mContext, String.format(Locale.US, "移动模式：%s (%.1f m/s)", label, mSpeed));
+        }
+    }
+
+    private double readSpeedForMode(String modeKey) {
+        String defaultStr;
+        double fallback;
+        if (SPEED_MODE_RUN.equals(modeKey)) {
+            defaultStr = getResources().getString(R.string.setting_run_default);
+            fallback = 3.6;
+        } else if (SPEED_MODE_BIKE.equals(modeKey)) {
+            defaultStr = getResources().getString(R.string.setting_bike_default);
+            fallback = 10.0;
         } else {
-            rckView.setVisibility(GONE);
-            btnView.setVisibility(VISIBLE);
+            defaultStr = getResources().getString(R.string.setting_walk_default);
+            fallback = 1.2;
+        }
+        try {
+            double v = Double.parseDouble(sharedPreferences.getString(modeKey, defaultStr).trim());
+            return Math.max(0.2, v);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private void applyJoystickScale() {
+        if (mJoystickLayout == null) return;
+        float joyScale = 1.0f;
+        try {
+            joyScale = Float.parseFloat(sharedPreferences.getString("setting_joystick_size", "1.0"));
+        } catch (NumberFormatException ignored) {
+            joyScale = 1.0f;
+        }
+        mJoystickLayout.setScaleX(joyScale);
+        mJoystickLayout.setScaleY(joyScale);
+    }
+
+    private void applyJoystickType() {
+        if (mRockerView == null || mButtonView == null) return;
+        if ("0".equals(sharedPreferences.getString("setting_joystick_type", "0"))) {
+            mRockerView.setVisibility(VISIBLE);
+            mButtonView.setVisibility(GONE);
+        } else {
+            mRockerView.setVisibility(GONE);
+            mButtonView.setVisibility(VISIBLE);
         }
     }
 
@@ -400,7 +488,7 @@ public class JoyStick extends View {
             }
         } else {
             mAngle = angle;
-            mR = r;
+            mR = Math.min(1.0, Math.max(0.0, r));
             if (auto) {
                 if (!isMove) {
                     mTimer.start();
@@ -410,11 +498,12 @@ public class JoyStick extends View {
                 mTimer.cancel();
                 isMove = false;
                 double dtSec = DivGo / 1000.0;
-                disLng = mSpeed * dtSec * mR * Math.cos(Math.toRadians(mAngle)) / 1000.0;
-                disLat = mSpeed * dtSec * mR * Math.sin(Math.toRadians(mAngle)) / 1000.0;
+                double effectiveSpeed = mSpeed * mR;
+                disLng = effectiveSpeed * dtSec * Math.cos(Math.toRadians(mAngle)) / 1000.0;
+                disLat = effectiveSpeed * dtSec * Math.sin(Math.toRadians(mAngle)) / 1000.0;
                 float bearing = ((90.0F - (float) mAngle) % 360.0F + 360.0F) % 360.0F;
                 if (mListener != null) {
-                    mListener.onMoveInfo(mSpeed, disLng, disLat, bearing);
+                    mListener.onMoveInfo(effectiveSpeed, disLng, disLat, bearing);
                 }
             }
         }
@@ -456,6 +545,8 @@ public class JoyStick extends View {
     public interface JoyStickClickListener {
         void onMoveInfo(double speed, double disLng, double disLat, double angle);
         void onPositionInfo(double lng, double lat, double alt);
+        void onSpeedModeChanged(String speedModeKey, double speedMps);
+        void onToggleRoutePause();
     }
 
 

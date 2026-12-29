@@ -145,5 +145,37 @@
 
     </LinearLayout>
 
+    <!-- 路线移动模式专属：悬浮暂停/继续胶囊按钮（仅路线活跃时显示） -->
+    <LinearLayout
+        android:id="@+id/joystick_route_toggle"
+        android:layout_width="match_parent"
+        android:layout_height="30dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_joystick_pause_idle"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/iv_joystick_route_toggle"
+            android:layout_width="15dp"
+            android:layout_height="15dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_pause" />
+
+        <TextView
+            android:id="@+id/tv_joystick_route_toggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:text="暂停"
+            android:textColor="@color/colorPrimary"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
 </LinearLayout>
 

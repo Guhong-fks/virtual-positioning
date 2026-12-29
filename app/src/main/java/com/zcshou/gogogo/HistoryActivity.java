@@ -109,10 +109,13 @@ public class HistoryActivity extends BaseActivity {
         mBinding = ActivityHistoryBinding.inflate(getLayoutInflater());
         setContentView(mBinding.getRoot());
 
+        setSupportActionBar(mBinding.historyToolbar);
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
             actionBar.setDisplayHomeAsUpEnabled(true);
+            actionBar.setTitle(R.string.app_history);
         }
+        applySystemBarInsets(mBinding.historyTopBar, mBinding.recordRecyclerView, true);
 
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
         mDbHelper = new DataBaseHistoryLocation(getApplicationContext());
