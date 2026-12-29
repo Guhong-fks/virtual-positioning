@@ -49,3 +49,11 @@ captures/
 
 # Google Services (e.g. APIs or Firebase)
 google-services.json
+
+# Desktop (Electron + Vite) build outputs & dependencies
+desktop/node_modules/
+desktop/dist/
+desktop/dist-electron/
+desktop/dist-test/
+desktop/release/
+desktop/out/
