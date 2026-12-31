@@ -5,13 +5,21 @@ import {
   Download,
   ExternalLink,
   Globe,
+  HardDrive,
   Radio,
   RefreshCw,
   Server,
   Smartphone,
+  Trash2,
   X,
 } from 'lucide-react';
-import type { AdbDevice, AppSettings, BackendStatus, UpdateCheckResult } from '../core/types';
+import type {
+  AdbDevice,
+  AppSettings,
+  BackendStatus,
+  StorageUsageInfo,
+  UpdateCheckResult,
+} from '../core/types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -42,12 +50,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [adbMsg, setAdbMsg] = useState<string>('');
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageInfo | null>(null);
+  const [storageMsg, setStorageMsg] = useState('');
+  const [clearingStorage, setClearingStorage] = useState(false);
+
+  const refreshStorageUsage = async () => {
+    try {
+      const usage = await window.electronAPI?.getStorageUsage();
+      if (usage) setStorageUsage(usage);
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     setDraft(settings);
+    if (open) {
+      setStorageMsg('');
+      refreshStorageUsage();
+    }
   }, [settings, open]);
 
   if (!open) return null;
+
+  const formatBytes = (bytes: number) => {
+    if (bytes <= 0) return '0 KB';
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const handleClearAppCache = async () => {
+    if (!window.electronAPI) return;
+    setClearingStorage(true);
+    try {
+      const res = await window.electronAPI.clearAppCache();
+      setStorageUsage(res.usage);
+      setStorageMsg(`已清理地图与界面缓存（释放 ${formatBytes(res.freedBytes)}），路线与收藏未受影响`);
+    } finally {
+      setClearingStorage(false);
+    }
+  };
+
+  const handleClearCdpProfile = async () => {
+    if (!window.electronAPI) return;
+    setClearingStorage(true);
+    try {
+      const res = await window.electronAPI.clearCdpProfile();
+      setStorageUsage(res.usage);
+      setStorageMsg(
+        res.ok
+          ? `已重置调试浏览器缓存目录（释放 ${formatBytes(res.freedBytes)}）`
+          : res.error || '清理失败，请先关闭调试浏览器'
+      );
+    } finally {
+      setClearingStorage(false);
+    }
+  };
 
   const setNum = (key: keyof AppSettings, raw: string, fallback: number) => {
     const v = Number(raw);
@@ -109,7 +167,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             [
               { id: 'sim', label: '定位与仿真参数' },
               { id: 'backends', label: 'PC 输出后端 (4通道)' },
-              { id: 'about', label: '关于与检查更新' },
+              { id: 'about', label: '存储与检查更新' },
             ] as const
           ).map((t) => (
             <button
@@ -535,6 +593,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               )}
+
+              <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 font-bold text-slate-800 dark:text-white">
+                    <HardDrive className="w-4 h-4 text-teal-600" />
+                    <span>存储与缓存管理</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={refreshStorageUsage}
+                    className="text-[11px] text-teal-700 dark:text-teal-300 hover:underline flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3 h-3" /> 刷新
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5 text-center">
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5">
+                    <div className="text-[10px] text-slate-400">地图与界面缓存</div>
+                    <div className="text-sm font-bold font-mono text-slate-800 dark:text-white mt-0.5">
+                      {storageUsage ? formatBytes(storageUsage.appCacheBytes) : '--'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">上限 20 MB</div>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5">
+                    <div className="text-[10px] text-slate-400">调试浏览器缓存</div>
+                    <div className="text-sm font-bold font-mono text-slate-800 dark:text-white mt-0.5">
+                      {storageUsage ? formatBytes(storageUsage.cdpProfileBytes) : '--'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">上限 32 MB</div>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5">
+                    <div className="text-[10px] text-slate-400">路线与收藏数据</div>
+                    <div className="text-sm font-bold font-mono text-teal-700 dark:text-teal-300 mt-0.5">
+                      {storageUsage ? formatBytes(storageUsage.userDataBytes) : '--'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">永久安全保留</div>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={clearingStorage}
+                    onClick={handleClearAppCache}
+                    className="flex-1 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-teal-600" /> 一键清理地图缓存
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingStorage}
+                    onClick={handleClearCdpProfile}
+                    className="flex-1 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-rose-500" /> 清理调试浏览器目录
+                  </button>
+                </div>
+
+                {storageMsg && (
+                  <div className="text-[11px] text-teal-700 dark:text-teal-300">{storageMsg}</div>
+                )}
+              </div>
 
               <div className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 仓库地址：

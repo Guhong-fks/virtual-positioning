@@ -11,6 +11,7 @@ import type {
   SavedLocation,
   SavedRoute,
   SpeedMode,
+  StorageUsageInfo,
   UpdateCheckResult,
 } from '../src/core/types';
 
@@ -37,6 +38,14 @@ export interface ElectronAPI {
     amapKey: string
   ) => Promise<RouteSnapResult>;
   checkUpdate: () => Promise<UpdateCheckResult>;
+  getStorageUsage: () => Promise<StorageUsageInfo>;
+  clearAppCache: () => Promise<{ freedBytes: number; usage: StorageUsageInfo }>;
+  clearCdpProfile: () => Promise<{
+    ok: boolean;
+    freedBytes: number;
+    usage: StorageUsageInfo;
+    error?: string;
+  }>;
   openExternal: (url: string) => Promise<void>;
   getAppVersion: () => Promise<string>;
   loadData: () => Promise<{
@@ -74,6 +83,9 @@ const api: ElectronAPI = {
   snapToRoad: (points, speedMode, amapKey) =>
     ipcRenderer.invoke('net:snap', points, speedMode, amapKey),
   checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  getStorageUsage: () => ipcRenderer.invoke('storage:usage'),
+  clearAppCache: () => ipcRenderer.invoke('storage:clearAppCache'),
+  clearCdpProfile: () => ipcRenderer.invoke('storage:clearCdpProfile'),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   getAppVersion: () => ipcRenderer.invoke('app:version'),
   loadData: () => ipcRenderer.invoke('store:load'),

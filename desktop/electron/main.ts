@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import {
@@ -10,6 +10,7 @@ import {
   type SavedLocation,
   type SavedRoute,
   type SpeedMode,
+  type StorageUsageInfo,
 } from '../src/core/types';
 import { OutputBackendsManager } from './services/backends';
 import {
@@ -27,6 +28,38 @@ let latestHudState: MiniHudState | null = null;
 
 let currentSettings: AppSettings = { ...DEFAULT_SETTINGS };
 let backends: OutputBackendsManager;
+
+// 限制 Electron 内置 Chromium 地图/HTTP 磁盘缓存上限为 20 MB，防止长期使用后缓存无限膨胀
+const DESKTOP_DISK_CACHE_LIMIT_BYTES = 20 * 1024 * 1024;
+app.commandLine.appendSwitch('disk-cache-size', String(DESKTOP_DISK_CACHE_LIMIT_BYTES));
+
+function getPathSizeBytes(targetPath: string): number {
+  try {
+    if (!fs.existsSync(targetPath)) return 0;
+    const stat = fs.lstatSync(targetPath);
+    if (stat.isFile()) return stat.size;
+    if (!stat.isDirectory()) return 0;
+    let sum = 0;
+    for (const entry of fs.readdirSync(targetPath)) {
+      sum += getPathSizeBytes(path.join(targetPath, entry));
+    }
+    return sum;
+  } catch {
+    return 0;
+  }
+}
+
+function getStorageUsage(): StorageUsageInfo {
+  const userData = app.getPath('userData');
+  const cacheDirs = ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache'];
+  let appCacheBytes = 0;
+  for (const dir of cacheDirs) {
+    appCacheBytes += getPathSizeBytes(path.join(userData, dir));
+  }
+  const cdpProfileBytes = getPathSizeBytes(path.join(userData, 'cdp-browser-profile'));
+  const userDataBytes = getPathSizeBytes(getStorePath());
+  return { appCacheBytes, cdpProfileBytes, userDataBytes };
+}
 
 function getStorePath(): string {
   return path.join(app.getPath('userData'), 'lumiloc-desktop-store.json');
@@ -289,6 +322,40 @@ app.whenReady().then(() => {
 
   ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('app:checkUpdate', () => checkGithubUpdate(app.getVersion()));
+  ipcMain.handle('storage:usage', () => getStorageUsage());
+  ipcMain.handle('storage:clearAppCache', async () => {
+    const before = getStorageUsage().appCacheBytes;
+    await session.defaultSession.clearCache();
+    try {
+      await session.defaultSession.clearStorageData({
+        storages: ['cachestorage', 'shadercache'],
+      });
+    } catch {
+      // ignore optional storage clear failures
+    }
+    const usage = getStorageUsage();
+    return { freedBytes: Math.max(0, before - usage.appCacheBytes), usage };
+  });
+  ipcMain.handle('storage:clearCdpProfile', () => {
+    const before = getStorageUsage().cdpProfileBytes;
+    const profileDir = path.join(app.getPath('userData'), 'cdp-browser-profile');
+    backends.disconnectCdp();
+    if (!fs.existsSync(profileDir)) {
+      return { ok: true, freedBytes: 0, usage: getStorageUsage() };
+    }
+    try {
+      fs.rmSync(profileDir, { recursive: true, force: true });
+      const usage = getStorageUsage();
+      return { ok: true, freedBytes: Math.max(0, before - usage.cdpProfileBytes), usage };
+    } catch {
+      return {
+        ok: false,
+        freedBytes: 0,
+        usage: getStorageUsage(),
+        error: '请先关闭已打开的调试浏览器窗口，再清理调试浏览器缓存',
+      };
+    }
+  });
   ipcMain.handle('app:openExternal', (_e, url: string) => {
     if (/^https?:\/\//i.test(url)) {
       return shell.openExternal(url);

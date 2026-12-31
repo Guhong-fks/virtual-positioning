@@ -82,6 +82,12 @@ export interface UpdateCheckResult {
   message: string;
 }
 
+export interface StorageUsageInfo {
+  appCacheBytes: number;
+  cdpProfileBytes: number;
+  userDataBytes: number;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   mapLayer: MapLayer;

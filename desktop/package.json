@@ -1,6 +1,6 @@
 {
   "name": "lumiloc-desktop",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "LumiLoc Desktop (浮光桌面版) - 轻量纯净的 PC 端虚拟定位、道路吸附与多通道位置仿真工作台",
   "author": "Guhong-fks",
   "main": "dist-electron/electron/main.js",

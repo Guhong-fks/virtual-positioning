@@ -204,6 +204,10 @@ export class OutputBackendsManager {
     return this.getStatus();
   }
 
+  public disconnectCdp(): void {
+    this.closeAllCdp();
+  }
+
   public launchCdpBrowser(userDataDir: string, targetUrl?: string): { ok: boolean; error?: string } {
     const exe = this.findWindowsBrowser();
     if (!exe) {
@@ -217,6 +221,8 @@ export class OutputBackendsManager {
       [
         `--remote-debugging-port=${this.settings.cdpPort}`,
         `--user-data-dir=${profileDir}`,
+        '--disk-cache-size=33554432',
+        '--media-cache-size=16777216',
         '--no-first-run',
         url,
       ],
