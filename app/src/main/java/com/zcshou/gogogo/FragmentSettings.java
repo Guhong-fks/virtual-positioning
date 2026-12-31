@@ -14,8 +14,11 @@ import androidx.preference.SwitchPreferenceCompat;
 
 import com.elvishew.xlog.XLog;
 import com.zcshou.network.AppUpdateChecker;
+import com.zcshou.utils.AppExecutors;
 import com.zcshou.utils.GoUtils;
+import com.zcshou.utils.StorageUtils;
 
+import java.io.File;
 import java.util.Objects;
 
 public class FragmentSettings extends PreferenceFragmentCompat {
@@ -111,10 +114,40 @@ public class FragmentSettings extends PreferenceFragmentCompat {
         SwitchPreferenceCompat pLog = findPreference("setting_log_off");
         if (pLog != null) {
             pLog.setOnPreferenceChangeListener((preference, newValue) -> {
-                XLog.d("setting_log_off=" + newValue);
+                boolean logOff = Boolean.parseBoolean(newValue.toString());
+                if (logOff && getContext() != null) {
+                    File logDir = StorageUtils.getLogDir(getContext());
+                    AppExecutors.diskIO(() -> {
+                        StorageUtils.clearDirContents(logDir);
+                        AppExecutors.mainThread(this::refreshCacheSummary);
+                    });
+                } else {
+                    XLog.i("setting_log_off=false");
+                }
                 return true;
             });
         }
+
+        Preference pClearCache = findPreference("setting_clear_cache");
+        if (pClearCache != null) {
+            pClearCache.setOnPreferenceClickListener(preference -> {
+                if (getContext() == null) return false;
+                final android.content.Context appCtx = getContext().getApplicationContext();
+                pClearCache.setSummary("正在清理...");
+                AppExecutors.diskIO(() -> {
+                    long freed = StorageUtils.clearMapAndLogCaches(appCtx);
+                    AppExecutors.mainThread(() -> {
+                        refreshCacheSummary();
+                        if (getContext() != null) {
+                            GoUtils.DisplayToast(getContext(),
+                                    "已清理缓存（释放 " + StorageUtils.formatBytes(freed) + "），路线与收藏不受影响");
+                        }
+                    });
+                });
+                return true;
+            });
+        }
+        refreshCacheSummary();
 
         Preference pDev = findPreference("setting_open_dev");
         if (pDev != null) {
@@ -148,5 +181,26 @@ public class FragmentSettings extends PreferenceFragmentCompat {
                 return true;
             });
         }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        refreshCacheSummary();
+    }
+
+    private void refreshCacheSummary() {
+        Preference pClearCache = findPreference("setting_clear_cache");
+        if (pClearCache == null || getContext() == null) return;
+        final android.content.Context appCtx = getContext().getApplicationContext();
+        AppExecutors.diskIO(() -> {
+            long bytes = StorageUtils.calculateClearableCacheBytes(appCtx);
+            String label = "当前占用 " + StorageUtils.formatBytes(bytes) + "（自动上限 20 MB，不影响路线与收藏）";
+            AppExecutors.mainThread(() -> {
+                if (isAdded()) {
+                    pClearCache.setSummary(label);
+                }
+            });
+        });
     }
 }

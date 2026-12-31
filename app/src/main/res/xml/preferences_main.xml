@@ -208,7 +208,14 @@
         <SwitchPreferenceCompat
             app:key="setting_log_off"
             app:title="@string/setting_log_off"
+            app:summary="关闭后不再写入运行日志并自动清空旧日志"
             app:defaultValue="false"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="setting_clear_cache"
+            app:title="清理地图与日志缓存"
+            app:summary="正在计算缓存大小..."
             app:iconSpaceReserved="false"/>
 
         <EditTextPreference
