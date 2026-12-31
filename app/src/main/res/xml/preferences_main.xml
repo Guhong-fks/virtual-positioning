@@ -151,11 +151,41 @@
             app:defaultValue="true"
             app:iconSpaceReserved="false"/>
 
+        <ListPreference
+            app:key="setting_gps_signal_preset"
+            app:title="@string/setting_gps_signal_preset"
+            app:dialogTitle="@string/setting_gps_signal_preset"
+            app:entries="@array/array_gps_signal_preset"
+            app:entryValues="@array/array_gps_signal_preset_values"
+            app:defaultValue="normal"
+            app:iconSpaceReserved="false"/>
+
         <EditTextPreference
             app:key="setting_satellites"
             app:title="@string/setting_satellites"
             app:defaultValue="@string/setting_satellites_default"
             app:summary="@string/setting_satellites_default"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            app:key="setting_mean_cn0"
+            app:title="@string/setting_mean_cn0"
+            app:defaultValue="@string/setting_mean_cn0_default"
+            app:summary="@string/setting_mean_cn0_default"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            app:key="setting_max_cn0"
+            app:title="@string/setting_max_cn0"
+            app:defaultValue="@string/setting_max_cn0_default"
+            app:summary="@string/setting_max_cn0_default"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            app:key="setting_cn0_jitter"
+            app:title="@string/setting_cn0_jitter"
+            app:defaultValue="@string/setting_cn0_jitter_default"
+            app:summary="@string/setting_cn0_jitter_default"
             app:iconSpaceReserved="false"/>
 
         <EditTextPreference

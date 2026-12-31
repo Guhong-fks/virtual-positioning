@@ -15,6 +15,11 @@ import {
   parseOsrmResponse,
   simplifyWaypoints,
 } from '../../src/core/routePlan';
+import {
+  compareVersions,
+  selectLatestDesktopRelease,
+  type GithubReleaseItem,
+} from '../../src/core/update';
 import type {
   PoiItem,
   RoutePoint,
@@ -23,10 +28,12 @@ import type {
   UpdateCheckResult,
 } from '../../src/core/types';
 
-const USER_AGENT = 'LumiLocDesktop/2.3.0 (https://github.com/Guhong-fks/virtual-positioning)';
+export { compareVersions };
+
+const USER_AGENT = 'LumiLocDesktop/2.3.1 (https://github.com/Guhong-fks/virtual-positioning)';
 const GITHUB_REPO = 'Guhong-fks/virtual-positioning';
 const RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
-const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+const RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=20`;
 
 async function fetchWithTimeout(
   url: string,
@@ -275,29 +282,11 @@ export async function snapRouteToRoad(
   };
 }
 
-export function compareVersions(a: string, b: string): number {
-  const clean = (v: string) =>
-    v
-      .trim()
-      .replace(/^v/i, '')
-      .split('-')[0]
-      .split('.')
-      .map((x) => Number.parseInt(x, 10) || 0);
-  const pa = clean(a);
-  const pb = clean(b);
-  const len = Math.max(pa.length, pb.length);
-  for (let i = 0; i < len; i++) {
-    const va = pa[i] ?? 0;
-    const vb = pb[i] ?? 0;
-    if (va !== vb) return va > vb ? 1 : -1;
-  }
-  return 0;
-}
-
 export async function checkGithubUpdate(currentVersion: string): Promise<UpdateCheckResult> {
   try {
-    const res = await fetchWithTimeout(LATEST_RELEASE_API, 8000, {
+    const res = await fetchWithTimeout(RELEASES_API, 8000, {
       Accept: 'application/vnd.github+json',
+      'User-Agent': `LumiLocDesktop/${currentVersion} (https://github.com/${GITHUB_REPO})`,
     });
     if (res.status === 404 || res.status === 401 || res.status === 403) {
       return {
@@ -316,37 +305,40 @@ export async function checkGithubUpdate(currentVersion: string): Promise<UpdateC
       };
     }
 
-    const root = JSON.parse(res.text);
-    const tag = String(root.tag_name || '').trim();
-    const htmlUrl = String(root.html_url || RELEASES_PAGE_URL);
-    const notes = String(root.body || '').trim();
-    const assets: Array<{ name?: string; browser_download_url?: string }> = Array.isArray(
-      root.assets
-    )
-      ? root.assets
-      : [];
-    const winAsset =
-      assets.find((a) => /setup\.exe$/i.test(a.name || '')) ||
-      assets.find((a) => /portable\.exe$/i.test(a.name || '')) ||
-      assets.find((a) => /\.exe$/i.test(a.name || ''));
+    const parsed: unknown = JSON.parse(res.text);
+    const releases: GithubReleaseItem[] = Array.isArray(parsed)
+      ? (parsed as GithubReleaseItem[])
+      : parsed && typeof parsed === 'object'
+        ? [parsed as GithubReleaseItem]
+        : [];
+    const latest = selectLatestDesktopRelease(releases, RELEASES_PAGE_URL);
 
-    if (tag && compareVersions(tag, currentVersion) > 0) {
+    if (!latest) {
+      return {
+        status: 'up_to_date',
+        currentVersion,
+        releaseUrl: RELEASES_PAGE_URL,
+        message: `暂未找到桌面端正式发布版本（当前 v${currentVersion}）`,
+      };
+    }
+
+    if (compareVersions(latest.tagName, currentVersion) > 0) {
       return {
         status: 'update_available',
         currentVersion,
-        latestVersion: tag,
-        releaseUrl: htmlUrl,
-        downloadUrl: winAsset?.browser_download_url || htmlUrl,
-        releaseNotes: notes,
-        message: `发现新版本 ${tag}（当前 v${currentVersion}）`,
+        latestVersion: latest.tagName,
+        releaseUrl: latest.htmlUrl,
+        downloadUrl: latest.downloadUrl,
+        releaseNotes: latest.releaseNotes,
+        message: `发现新版本 ${latest.tagName}（当前 v${currentVersion}）`,
       };
     }
 
     return {
       status: 'up_to_date',
       currentVersion,
-      latestVersion: tag || `v${currentVersion}`,
-      releaseUrl: htmlUrl,
+      latestVersion: latest.tagName,
+      releaseUrl: latest.htmlUrl,
       message: `已是最新版本 (v${currentVersion})`,
     };
   } catch (err) {

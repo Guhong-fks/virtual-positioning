@@ -20,6 +20,7 @@ import {
   simplifyWaypoints,
 } from '../src/core/routePlan';
 import { SimulationEngine } from '../src/core/simulation';
+import { compareVersions, selectLatestDesktopRelease } from '../src/core/update';
 import { DEFAULT_SETTINGS, type RoutePoint } from '../src/core/types';
 
 test('WGS84 <-> GCJ02 iterative round-trip error < 0.05m and overseas zero-offset', () => {
@@ -191,4 +192,83 @@ test('NMEA-0183 checksum validation', () => {
     const cs = s.slice(star + 1);
     assert.equal(cs, computeNmeaChecksum(body));
   }
+});
+
+test('Desktop update filter handles pc-v* tags and ignores Android/prerelease releases', () => {
+  assert.equal(compareVersions('pc-v2.3.1', '2.3.0'), 1);
+  assert.equal(compareVersions('pc-v2.3.1', '2.3.1'), 0);
+  assert.equal(compareVersions('pc-v2.3.0', '2.3.1'), -1);
+  assert.equal(compareVersions('pc-v2.10.0-beta.1', '2.3.1'), 1);
+
+  const selected = selectLatestDesktopRelease(
+    [
+      {
+        tag_name: 'v2.9.0',
+        draft: false,
+        prerelease: false,
+        html_url: 'https://example.com/v2.9.0',
+        assets: [
+          {
+            name: 'LumiLoc_2.9.0_arm64-v8a_release.apk',
+            browser_download_url: 'https://example.com/app.apk',
+          },
+        ],
+      },
+      {
+        tag_name: 'pc-v2.5.0-beta1',
+        draft: false,
+        prerelease: true,
+        html_url: 'https://example.com/pc-v2.5.0-beta1',
+        assets: [],
+      },
+      {
+        tag_name: 'pc-v2.3.2',
+        draft: false,
+        prerelease: false,
+        html_url: 'https://example.com/pc-v2.3.2',
+        body: 'Desktop changelog',
+        assets: [
+          {
+            name: 'LumiLoc_Desktop_2.3.2_win_x64_portable.exe',
+            browser_download_url: 'https://example.com/portable.exe',
+          },
+          {
+            name: 'LumiLoc_Desktop_2.3.2_win_x64_setup.exe',
+            browser_download_url: 'https://example.com/setup.exe',
+          },
+        ],
+      },
+      {
+        tag_name: 'pc-v2.3.1',
+        draft: false,
+        prerelease: false,
+        html_url: 'https://example.com/pc-v2.3.1',
+        assets: [],
+      },
+    ],
+    'https://example.com/releases'
+  );
+
+  assert.ok(selected);
+  assert.equal(selected.tagName, 'pc-v2.3.2');
+  assert.equal(selected.downloadUrl, 'https://example.com/setup.exe');
+  assert.equal(selected.releaseNotes, 'Desktop changelog');
+
+  const onlyAndroid = selectLatestDesktopRelease(
+    [
+      {
+        tag_name: 'v2.2.4',
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: 'LumiLoc_2.2.4_arm64-v8a_release.apk',
+            browser_download_url: 'https://example.com/app.apk',
+          },
+        ],
+      },
+    ],
+    'https://example.com/releases'
+  );
+  assert.equal(onlyAndroid, null);
 });

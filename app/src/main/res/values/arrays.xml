@@ -28,4 +28,19 @@
         <item>2</item>
     </string-array>
 
+    <string-array name="array_gps_signal_preset">
+        <item>强信号 · 户外空旷 (3m / 16星 / 38 dB-Hz)</item>
+        <item>标准信号 · 城市街道 (5m / 12星 / 34 dB-Hz)</item>
+        <item>较弱信号 · 楼宇遮挡 (15m / 7星 / 24 dB-Hz)</item>
+        <item>弱信号 · 室内边缘 (35m / 4星 / 16 dB-Hz)</item>
+        <item>自定义参数</item>
+    </string-array>
+    <string-array name="array_gps_signal_preset_values">
+        <item>strong</item>
+        <item>normal</item>
+        <item>medium</item>
+        <item>weak</item>
+        <item>custom</item>
+    </string-array>
+
 </resources>

@@ -12,10 +12,13 @@ import com.zcshou.utils.AppExecutors;
 import com.zcshou.utils.GoUtils;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -25,21 +28,126 @@ import okhttp3.Response;
 
 /**
  * GitHub Release 更新检查器（指向 Guhong-fks/virtual-positioning）
+ * 同仓库同时发布 Android (v*) 与 Desktop (pc-v*) 版本，按平台过滤正式 Release。
  */
 public final class AppUpdateChecker {
     public static final String REPO_OWNER = "Guhong-fks";
     public static final String REPO_NAME = "virtual-positioning";
-    public static final String LATEST_RELEASE_API =
-            "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest";
+    public static final String RELEASES_API =
+            "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/releases?per_page=20";
     public static final String RELEASES_PAGE_URL =
             "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases";
+
+    private static final Pattern ANDROID_TAG_PATTERN = Pattern.compile("^[vV]\\d+(\\.\\d+)*.*$");
 
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build();
 
+    public static final class ReleaseInfo {
+        public final String tagName;
+        public final String htmlUrl;
+        public final String releaseNotes;
+        public final String downloadUrl;
+
+        public ReleaseInfo(String tagName, String htmlUrl, String releaseNotes, String downloadUrl) {
+            this.tagName = tagName;
+            this.htmlUrl = htmlUrl;
+            this.releaseNotes = releaseNotes;
+            this.downloadUrl = downloadUrl;
+        }
+    }
+
     private AppUpdateChecker() {}
+
+    /**
+     * 判断一条 GitHub Release 是否属于 Android 正式版本（排除 draft、prerelease 及 pc-* 桌面端发布）
+     */
+    public static boolean isAndroidRelease(JSONObject release) {
+        if (release == null) return false;
+        if (release.optBoolean("draft", false) || release.optBoolean("prerelease", false)) {
+            return false;
+        }
+        String tag = release.optString("tag_name", "").trim();
+        if (tag.isEmpty()) return false;
+        if (tag.toLowerCase(Locale.ROOT).startsWith("pc-")) {
+            return false;
+        }
+        if (hasApkAsset(release.optJSONArray("assets"))) {
+            return true;
+        }
+        return ANDROID_TAG_PATTERN.matcher(tag).matches();
+    }
+
+    private static boolean hasApkAsset(JSONArray assets) {
+        if (assets == null) return false;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset == null) continue;
+            String name = asset.optString("name", "").toLowerCase(Locale.ROOT);
+            if (name.endsWith(".apk")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 从 GitHub /releases 返回的 JSON 列表中筛选出版本号最高的 Android 正式发布
+     */
+    public static ReleaseInfo selectLatestAndroidRelease(String releasesJson) throws JSONException {
+        if (releasesJson == null) return null;
+        String trimmed = releasesJson.trim();
+        if (trimmed.isEmpty()) return null;
+
+        JSONArray releases;
+        if (trimmed.startsWith("[")) {
+            releases = new JSONArray(trimmed);
+        } else {
+            releases = new JSONArray();
+            releases.put(new JSONObject(trimmed));
+        }
+
+        JSONObject bestRelease = null;
+        String bestTag = null;
+        for (int i = 0; i < releases.length(); i++) {
+            JSONObject item = releases.optJSONObject(i);
+            if (!isAndroidRelease(item)) continue;
+            String tag = item.optString("tag_name", "").trim();
+            if (bestRelease == null || compareVersions(tag, bestTag) > 0) {
+                bestRelease = item;
+                bestTag = tag;
+            }
+        }
+
+        if (bestRelease == null) return null;
+
+        String htmlUrl = bestRelease.optString("html_url", RELEASES_PAGE_URL);
+        if (htmlUrl.isEmpty()) htmlUrl = RELEASES_PAGE_URL;
+        String releaseNotes = bestRelease.optString("body", "").trim();
+        String apkDownloadUrl = pickApkDownloadUrl(bestRelease.optJSONArray("assets"), htmlUrl);
+        return new ReleaseInfo(bestTag, htmlUrl, releaseNotes, apkDownloadUrl);
+    }
+
+    private static String pickApkDownloadUrl(JSONArray assets, String fallbackUrl) {
+        if (assets == null) return fallbackUrl;
+        String anyApkUrl = null;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset == null) continue;
+            String name = asset.optString("name", "").toLowerCase(Locale.ROOT);
+            String url = asset.optString("browser_download_url", "");
+            if (url.isEmpty()) continue;
+            if (name.endsWith("_release.apk")) {
+                return url;
+            }
+            if (anyApkUrl == null && name.endsWith(".apk")) {
+                anyApkUrl = url;
+            }
+        }
+        return anyApkUrl != null ? anyApkUrl : fallbackUrl;
+    }
 
     /**
      * 比较语义化版本号：返回 >0 表示 latest 更新，0 表示相同，<0 表示 current 更高
@@ -81,7 +189,7 @@ public final class AppUpdateChecker {
             GoUtils.DisplayToast(context, "正在检查 GitHub 最新版本...");
         }
         Request req = new Request.Builder()
-                .url(LATEST_RELEASE_API)
+                .url(RELEASES_API)
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "LumiLoc/" + BuildConfig.VERSION_NAME)
                 .get()
@@ -122,33 +230,23 @@ public final class AppUpdateChecker {
                 }
 
                 try {
-                    JSONObject root = new JSONObject(body);
-                    String tagName = root.optString("tag_name", "").trim();
-                    String htmlUrl = root.optString("html_url", RELEASES_PAGE_URL);
-                    String releaseNotes = root.optString("body", "").trim();
-                    String apkDownloadUrl = htmlUrl;
-
-                    JSONArray assets = root.optJSONArray("assets");
-                    if (assets != null) {
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject a = assets.getJSONObject(i);
-                            String name = a.optString("name", "");
-                            if (name.endsWith("_release.apk")) {
-                                apkDownloadUrl = a.optString("browser_download_url", htmlUrl);
-                                break;
-                            }
+                    ReleaseInfo latest = selectLatestAndroidRelease(body);
+                    if (latest == null) {
+                        if (userTriggered) {
+                            AppExecutors.mainThread(() ->
+                                    GoUtils.DisplayToast(context, "暂未找到 Android 正式发布版本 (当前 v" + BuildConfig.VERSION_NAME + ")"));
                         }
+                        return;
                     }
 
-                    final String finalDownloadUrl = apkDownloadUrl;
-                    if (compareVersions(tagName, BuildConfig.VERSION_NAME) > 0) {
-                        String msg = "发现新版本：" + tagName + "（当前 v" + BuildConfig.VERSION_NAME + "）"
-                                + (releaseNotes.isEmpty() ? "" : "\n\n更新说明：\n" + releaseNotes);
+                    if (compareVersions(latest.tagName, BuildConfig.VERSION_NAME) > 0) {
+                        String msg = "发现新版本：" + latest.tagName + "（当前 v" + BuildConfig.VERSION_NAME + "）"
+                                + (latest.releaseNotes.isEmpty() ? "" : "\n\n更新说明：\n" + latest.releaseNotes);
                         AppExecutors.mainThread(() -> new AlertDialog.Builder(context)
                                 .setTitle("发现新版本")
                                 .setMessage(msg)
-                                .setPositiveButton("下载新版 APK", (d, w) -> openUrl(context, finalDownloadUrl))
-                                .setNeutralButton("查看 Release 页", (d, w) -> openUrl(context, htmlUrl))
+                                .setPositiveButton("下载新版 APK", (d, w) -> openUrl(context, latest.downloadUrl))
+                                .setNeutralButton("查看 Release 页", (d, w) -> openUrl(context, latest.htmlUrl))
                                 .setNegativeButton("稍后", null)
                                 .show());
                     } else if (userTriggered) {

@@ -83,10 +83,24 @@ public class FragmentSettings extends PreferenceFragmentCompat {
         setupDecimalPref("setting_speed_jitter", "%");
 
         setupDecimalPref("setting_satellites", "颗");
+        setupDecimalPref("setting_mean_cn0", "dB-Hz");
+        setupDecimalPref("setting_max_cn0", "dB-Hz");
+        setupDecimalPref("setting_cn0_jitter", "dB-Hz");
         setupDecimalPref("setting_vertical_accuracy", "米");
         setupDecimalPref("setting_speed_accuracy", "米/秒");
         setupDecimalPref("setting_bearing_accuracy", "°");
         setupDecimalPref("setting_history_expiration", "天");
+
+        ListPreference pfSignalPreset = findPreference("setting_gps_signal_preset");
+        if (pfSignalPreset != null) {
+            pfSignalPreset.setSummaryProvider((Preference.SummaryProvider<ListPreference>) preference ->
+                    preference.getEntry() != null ? preference.getEntry() : "标准信号");
+            pfSignalPreset.setOnPreferenceChangeListener((preference, newValue) -> {
+                String preset = newValue.toString();
+                applySignalPreset(preset);
+                return true;
+            });
+        }
 
         EditTextPreference pfAmapKey = findPreference("setting_amap_web_key");
         if (pfAmapKey != null) {
@@ -187,6 +201,56 @@ public class FragmentSettings extends PreferenceFragmentCompat {
     public void onResume() {
         super.onResume();
         refreshCacheSummary();
+    }
+
+    private void applySignalPreset(String preset) {
+        String acc;
+        String sats;
+        String meanCn0;
+        String maxCn0;
+        switch (preset) {
+            case "strong":
+                acc = "3.0";
+                sats = "16";
+                meanCn0 = "38.0";
+                maxCn0 = "46.0";
+                break;
+            case "normal":
+                acc = "5.0";
+                sats = "12";
+                meanCn0 = "34.0";
+                maxCn0 = "43.0";
+                break;
+            case "medium":
+                acc = "15.0";
+                sats = "7";
+                meanCn0 = "24.0";
+                maxCn0 = "32.0";
+                break;
+            case "weak":
+                acc = "35.0";
+                sats = "4";
+                meanCn0 = "16.0";
+                maxCn0 = "23.0";
+                break;
+            default:
+                return;
+        }
+        setEditTextPrefValue("setting_accuracy", acc);
+        setEditTextPrefValue("setting_satellites", sats);
+        setEditTextPrefValue("setting_mean_cn0", meanCn0);
+        setEditTextPrefValue("setting_max_cn0", maxCn0);
+        if (getContext() != null) {
+            GoUtils.DisplayToast(getContext(),
+                    "已应用信号预设（精度 " + acc + "m · " + sats + " 颗星 · " + meanCn0 + " dB-Hz）");
+        }
+    }
+
+    private void setEditTextPrefValue(String key, String value) {
+        EditTextPreference pref = findPreference(key);
+        if (pref != null) {
+            pref.setText(value);
+        }
     }
 
     private void refreshCacheSummary() {

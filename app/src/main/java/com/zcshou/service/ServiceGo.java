@@ -72,6 +72,9 @@ public class ServiceGo extends Service {
     private volatile float mSpeedAccuracy = 0.5f;
     private volatile float mBearingAccuracy = 5.0f;
     private volatile int mSatellites = 12;
+    private volatile float mMeanCn0 = 34.0f;
+    private volatile float mMaxCn0 = 43.0f;
+    private volatile float mCn0Jitter = 2.5f;
     private volatile boolean mGpsProviderEnabled = true;
     private volatile boolean mNetworkProviderEnabled = true;
     private volatile boolean mFusedProviderEnabled = true;
@@ -173,6 +176,9 @@ public class ServiceGo extends Service {
         mSpeedAccuracy = Math.max(0.1f, (float) parseDouble(mPrefs.getString("setting_speed_accuracy", "0.5"), 0.5));
         mBearingAccuracy = Math.max(1.0f, (float) parseDouble(mPrefs.getString("setting_bearing_accuracy", "5.0"), 5.0));
         mSatellites = Math.max(1, Math.min(24, (int) parseLong(mPrefs.getString("setting_satellites", "12"), 12L)));
+        mMeanCn0 = (float) clamp(parseDouble(mPrefs.getString("setting_mean_cn0", "34.0"), 34.0), 0.0, 60.0);
+        mMaxCn0 = (float) clamp(parseDouble(mPrefs.getString("setting_max_cn0", "43.0"), 43.0), mMeanCn0, 65.0);
+        mCn0Jitter = (float) clamp(parseDouble(mPrefs.getString("setting_cn0_jitter", "2.5"), 2.5), 0.0, 15.0);
 
         mGpsProviderEnabled = mPrefs.getBoolean("setting_gps_enabled", true);
         mNetworkProviderEnabled = mPrefs.getBoolean("setting_network_enabled", true);
@@ -602,8 +608,17 @@ public class ServiceGo extends Service {
 
         Bundle bundle = new Bundle();
         bundle.putInt("satellites", mSatellites);
-        bundle.putFloat("meanCn0", 32.5f + ThreadLocalRandom.current().nextFloat() * 5.0f);
-        bundle.putFloat("maxCn0", 42.0f + ThreadLocalRandom.current().nextFloat() * 4.0f);
+        bundle.putInt("satellitesInFix", mSatellites);
+        float jitterMean = mCn0Jitter > 0f
+                ? (ThreadLocalRandom.current().nextFloat() * 2.0f - 1.0f) * mCn0Jitter
+                : 0f;
+        float jitterMax = mCn0Jitter > 0f
+                ? (ThreadLocalRandom.current().nextFloat() * 2.0f - 1.0f) * mCn0Jitter
+                : 0f;
+        float effMeanCn0 = (float) clamp(mMeanCn0 + jitterMean, 0.0, 60.0);
+        float effMaxCn0 = (float) clamp(Math.max(effMeanCn0, mMaxCn0 + jitterMax), effMeanCn0, 65.0);
+        bundle.putFloat("meanCn0", effMeanCn0);
+        bundle.putFloat("maxCn0", effMaxCn0);
         loc.setExtras(bundle);
         return loc;
     }

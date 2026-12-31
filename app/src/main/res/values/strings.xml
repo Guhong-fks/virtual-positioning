@@ -69,6 +69,13 @@
     <string name="setting_accuracy_default">5.0</string>
     <string name="setting_satellites">模拟卫星数量</string>
     <string name="setting_satellites_default">12</string>
+    <string name="setting_gps_signal_preset">GPS 信号强度预设</string>
+    <string name="setting_mean_cn0">平均载噪比 meanCn0 (dB-Hz)</string>
+    <string name="setting_mean_cn0_default">34.0</string>
+    <string name="setting_max_cn0">最大载噪比 maxCn0 (dB-Hz)</string>
+    <string name="setting_max_cn0_default">43.0</string>
+    <string name="setting_cn0_jitter">信号强度波动幅度 (± dB-Hz)</string>
+    <string name="setting_cn0_jitter_default">2.5</string>
     <string name="setting_bearing">默认方向角(度)</string>
     <string name="setting_bearing_default">0.0</string>
     <string name="setting_route_loop">路线循环回放</string>
